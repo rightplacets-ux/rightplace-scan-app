@@ -76,24 +76,27 @@ export interface Database {
 const DEFAULT_SUPABASE_URL = 'https://sdhuzssagvclgdjtzvrx.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNkaHV6c3NhZ2dkanR6dnJ4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5NzgyNzIsImV4cCI6MjExMTU1NDI3Mn0._TcysBeRgcv6jJ4PzjYAVKj-uHjd1PEQncxJ28gCbKQ';
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || DEFAULT_SUPABASE_URL;
-const supabaseKey =
-  import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || DEFAULT_SUPABASE_ANON_KEY;
+const configuredSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const configuredSupabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const SUPABASE_URL = configuredSupabaseUrl.startsWith('https://')
+  ? configuredSupabaseUrl
+  : DEFAULT_SUPABASE_URL;
+const SUPABASE_ANON_KEY = configuredSupabaseAnonKey.length > 20
+  ? configuredSupabaseAnonKey
+  : DEFAULT_SUPABASE_ANON_KEY;
 
 let client: SupabaseClient<Database> | null = null;
 
-if (supabaseUrl && supabaseKey) {
-  try {
-    client = createClient<Database>(supabaseUrl, supabaseKey, {
-      auth: {
-        autoRefreshToken: true,
-        persistSession: true,
-        detectSessionInUrl: true,
-      },
-    });
-  } catch (error) {
-    console.error('Unable to initialize Supabase; cloud sign-in is unavailable.', error);
-  }
+try {
+  client = createClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: true,
+    },
+  });
+} catch (error) {
+  console.error('Unable to initialize Supabase; cloud sign-in is unavailable.', error);
 }
 
 export const isSupabaseConfigured = client !== null;
