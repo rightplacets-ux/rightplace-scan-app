@@ -10,7 +10,6 @@ export type TranslationKeys = {
   email: string;
   password: string;
   login: string;
-  demoRoleSwitcher: string;
   roleAdmin: string;
   roleEmployee: string;
   home: string;
@@ -132,9 +131,7 @@ export type TranslationKeys = {
   employeeNotFound: string;
   invalidPasswordRequest: string;
   saveFailed: string;
-  demoPasswordHint: string;
   loginFailed: string;
-  noDemoAccount: string;
   emailUnchanged: string;
   accountChangeApproval: string;
   loginDescription: string;
@@ -218,7 +215,6 @@ export const enTranslations: TranslationKeys = {
   email: 'Email',
   password: 'Password',
   login: 'Login',
-  demoRoleSwitcher: 'Demo Role Switcher',
   roleAdmin: 'Admin',
   roleEmployee: 'Employee',
   home: 'Home',
@@ -340,9 +336,7 @@ export const enTranslations: TranslationKeys = {
   employeeNotFound: 'The employee account could not be found.',
   invalidPasswordRequest: 'This password change request is invalid.',
   saveFailed: 'Unable to save changes. Please try again.',
-  demoPasswordHint: 'Demo password',
   loginFailed: 'Unable to sign in. Please check your details and try again.',
-  noDemoAccount: 'No active demo account is available for this role.',
   emailUnchanged: 'The new email address must be different from the current one.',
   accountChangeApproval: 'Account change requests',
   loginDescription: 'Petty cash, expenses & receipt management',
@@ -426,7 +420,6 @@ export const arTranslations: TranslationKeys = {
   email: 'البريد الإلكتروني',
   password: 'كلمة المرور',
   login: 'تسجيل الدخول',
-  demoRoleSwitcher: 'خيارات الدخول التجريبي',
   roleAdmin: 'مدير النظام',
   roleEmployee: 'الموظف',
   home: 'الرئيسية',
@@ -548,9 +541,7 @@ export const arTranslations: TranslationKeys = {
   employeeNotFound: 'تعذر العثور على حساب الموظف.',
   invalidPasswordRequest: 'طلب تغيير كلمة المرور غير صالح.',
   saveFailed: 'تعذر حفظ التغييرات. حاول مرة أخرى.',
-  demoPasswordHint: 'كلمة مرور العرض التجريبي',
   loginFailed: 'تعذر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى.',
-  noDemoAccount: 'لا يوجد حساب تجريبي نشط لهذا الدور.',
   emailUnchanged: 'يجب أن يختلف البريد الإلكتروني الجديد عن الحالي.',
   accountChangeApproval: 'طلبات تغيير الحساب',
   loginDescription: 'نظام إدارة المصروفات والعهدة والفواتير',

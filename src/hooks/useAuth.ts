@@ -20,8 +20,6 @@ import {
 import { supabase } from '@/lib/supabase';
 import { syncLocalCacheToCloud } from '@/services/supabaseSync';
 
-const SESSION_KEY = 'rp_session_v1';
-
 type AuthContextValue = {
   user: User | null;
   isLoading: boolean;
@@ -45,42 +43,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const restoreSession = async () => {
       try {
         const cloudUser = await restoreSupabaseSession();
-        if (cloudUser) {
-          if (active) {
-            localStorage.setItem(SESSION_KEY, JSON.stringify(cloudUser));
-            setUser(cloudUser);
-          }
-          return;
-        }
-        if (supabase && navigator.onLine) {
-          localStorage.removeItem(SESSION_KEY);
-          return;
-        }
-        const session = localStorage.getItem(SESSION_KEY);
-        if (!session) return;
-        const storedUser = JSON.parse(session) as User;
-        const currentUser = findUserById(storedUser.id);
-        if (currentUser) {
-          if (active) setUser(currentUser);
-        } else {
-          localStorage.removeItem(SESSION_KEY);
-        }
+        if (active && cloudUser) setUser(cloudUser);
       } catch (error) {
-        console.error('Unable to restore the saved authentication session.', error);
-        if (supabase && navigator.onLine) {
-          localStorage.removeItem(SESSION_KEY);
-          return;
-        }
-        const session = localStorage.getItem(SESSION_KEY);
-        if (session) {
-          try {
-            const storedUser = JSON.parse(session) as User;
-            const currentUser = findUserById(storedUser.id);
-            if (currentUser && active) setUser(currentUser);
-          } catch {
-            localStorage.removeItem(SESSION_KEY);
-          }
-        }
+        console.error('Unable to restore the Supabase authentication session.', error);
       } finally {
         if (active) setIsLoading(false);
       }
@@ -96,7 +61,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
       void restoreSupabaseSession()
         .then((cloudUser) => {
           if (cloudUser) {
-            localStorage.setItem(SESSION_KEY, JSON.stringify(cloudUser));
             setUser(cloudUser);
             return;
           }
@@ -112,10 +76,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const login = useCallback(async (email: string, password: string): Promise<User | null> => {
     const found = await authenticate(email, password);
-    if (found) {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(found));
-      setUser(found);
-    }
+    if (found) setUser(found);
     return found;
   }, []);
 
@@ -124,13 +85,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (!updatedUser) return;
     setUser((currentUser) => {
       if (currentUser?.id !== userId) return currentUser;
-      localStorage.setItem(SESSION_KEY, JSON.stringify(updatedUser));
       return updatedUser;
     });
   }, []);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(SESSION_KEY);
     setUser(null);
     if (supabase) {
       void supabase.auth.signOut().then(({ error }) => {

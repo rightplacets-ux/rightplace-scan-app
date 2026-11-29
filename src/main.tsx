@@ -22,8 +22,7 @@ if (document.readyState === 'complete') {
   window.addEventListener('load', registerServiceWorker, { once: true });
 }
 
-// Initialize rich demo data into localStorage on first launch so every
-// feature works immediately without any backend configured.
+// Initialize local cache records on first launch; authentication still requires Supabase.
 initSeedData();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

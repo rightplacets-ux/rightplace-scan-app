@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, LogIn, User as UserIcon } from 'lucide-react';
+import { Eye, EyeOff, LogIn } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
 import { t } from '@/services/i18n';
-import { isSupabaseConfigured } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { LanguageToggle } from '@/components/layout/LanguageToggle';
 import { InstallAppButton } from '@/components/layout/InstallAppButton';
@@ -15,12 +14,9 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Separator } from '@/components/ui/separator';
-import { DEMO_PASSWORD, findUserByRole } from '@/services/auth';
 
 export function Login() {
   const navigate = useNavigate();
@@ -43,23 +39,6 @@ export function Login() {
       }
     } catch (error) {
       console.error('Unable to sign in.', error);
-      setError(t('loginFailed', lang));
-    }
-  };
-
-  const demoLogin = async (role: 'ADMIN' | 'EMPLOYEE') => {
-    setError('');
-    const demoUser = findUserByRole(role);
-    if (!demoUser) {
-      setError(t('noDemoAccount', lang));
-      return;
-    }
-    try {
-      const signedInUser = await login(demoUser.email, DEMO_PASSWORD);
-      if (signedInUser) navigate(signedInUser.role === 'ADMIN' ? '/admin' : '/scanner');
-      else setError(t('invalidCredentials', lang));
-    } catch (error) {
-      console.error('Unable to use demo login.', error);
       setError(t('loginFailed', lang));
     }
   };
@@ -138,29 +117,6 @@ export function Login() {
               </div>
             </form>
           </CardContent>
-          <CardFooter className="flex-col items-stretch p-0 pt-5">
-            {!isSupabaseConfigured && (
-              <>
-                <Separator className="my-2" />
-                <div className="space-y-2">
-                  <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-                    {t('demoRoleSwitcher', lang)}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="outline" size="sm" onClick={() => void demoLogin('ADMIN')}>
-                      <UserIcon className="h-4 w-4" /> {t('roleAdmin', lang)}
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => void demoLogin('EMPLOYEE')}>
-                      <UserIcon className="h-4 w-4" /> {t('roleEmployee', lang)}
-                    </Button>
-                  </div>
-                  <p className="text-center text-[10px] text-slate-400">
-                    {t('demoPasswordHint', lang)}: {DEMO_PASSWORD}
-                  </p>
-                </div>
-              </>
-            )}
-          </CardFooter>
         </Card>
       </main>
 

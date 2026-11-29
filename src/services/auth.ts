@@ -1,35 +1,17 @@
 /**
  * Authentication & RBAC service.
- * Uses Supabase Auth when configured and falls back to local credentials offline.
+ * Authentication is handled exclusively by Supabase Auth.
  */
 
 import type { Employee, PasswordCredential, User, Role } from '@/types';
-import {
-  loadEmployees,
-  loadPasswordCredential,
-  replaceEmployeesFromCloud,
-} from '@/services/storage';
+import { loadEmployees, replaceEmployeesFromCloud } from '@/services/storage';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { restoreCloudData, syncLocalCacheToCloud } from '@/services/supabaseSync';
 
-export const DEMO_PASSWORD = 'demo1234';
 const PASSWORD_ITERATIONS = 120_000;
-
-export function findUserByEmail(email: string): User | undefined {
-  const employee = loadEmployees().find(
-    (candidate) =>
-      candidate.isActive && candidate.email.trim().toLowerCase() === email.trim().toLowerCase()
-  );
-  return employee ? userFromEmployee(employee) : undefined;
-}
 
 export function findUserById(id: string): User | undefined {
   const employee = loadEmployees().find((candidate) => candidate.id === id && candidate.isActive);
-  return employee ? userFromEmployee(employee) : undefined;
-}
-
-export function findUserByRole(role: Role): User | undefined {
-  const employee = loadEmployees().find((candidate) => candidate.role === role && candidate.isActive);
   return employee ? userFromEmployee(employee) : undefined;
 }
 
@@ -91,87 +73,56 @@ function hexToArrayBuffer(hex: string): ArrayBuffer {
   return buffer;
 }
 
-async function verifyPassword(password: string, credential: PasswordCredential): Promise<boolean> {
-  if (
-    !globalThis.crypto?.subtle ||
-    !Number.isInteger(credential.iterations) ||
-    credential.iterations < 100_000 ||
-    credential.iterations > 500_000 ||
-    !/^[0-9a-f]{32}$/i.test(credential.salt) ||
-    !/^[0-9a-f]{64}$/i.test(credential.hash)
-  ) {
-    return false;
-  }
-  const salt = hexToArrayBuffer(credential.salt);
-  const candidate = await derivePasswordHash(password, salt, credential.iterations);
-  let difference = 0;
-  for (let index = 0; index < candidate.length; index += 1) {
-    difference |= candidate.charCodeAt(index) ^ credential.hash.toLowerCase().charCodeAt(index);
-  }
-  return difference === 0;
-}
-
 export async function authenticate(email: string, password: string): Promise<User | null> {
-  if (isSupabaseConfigured && supabase && navigator.onLine) {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      if (error.name === 'AuthRetryableFetchError') {
-        return authenticateLocally(email, password);
-      }
-      if (error.name === 'AuthApiError' || error.name === 'AuthInvalidCredentialsError') {
-        return null;
-      }
-      throw error;
-    }
+  if (!supabase || !isSupabaseConfigured) {
+    throw new Error('Supabase authentication is not configured.');
+  }
+  if (!navigator.onLine) {
+    throw new Error('An internet connection is required to sign in.');
+  }
 
-    let profile;
-    try {
-      profile = await loadCurrentSupabaseProfile(data.user.id, data.user.email ?? email);
-    } catch (profileError) {
-      await supabase.auth.signOut();
-      throw profileError;
-    }
-    if (!profile.is_active) {
-      await supabase.auth.signOut();
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error) {
+    if (error.name === 'AuthApiError' || error.name === 'AuthInvalidCredentialsError') {
       return null;
     }
-
-    const employee: Employee = {
-      id: profile.id,
-      userId: profile.auth_user_id,
-      name: profile.name,
-      nameAr: profile.name_ar,
-      email: profile.email,
-      phone: profile.phone,
-      role: profile.role === 'admin' ? 'ADMIN' : 'EMPLOYEE',
-      hireDate: profile.hire_date ?? new Date().toISOString().slice(0, 10),
-      pettyCashLimit: profile.petty_cash_limit,
-      isActive: profile.is_active,
-      canEditTransactions: profile.can_edit_transactions,
-    };
-    const employeesById = new Map(loadEmployees().map((item) => [item.id, item]));
-    employeesById.set(employee.id, employee);
-    replaceEmployeesFromCloud([...employeesById.values()]);
-    await restoreCloudData();
-    await syncLocalCacheToCloud();
-    return userFromEmployee(employee);
+    throw error;
   }
 
-  return authenticateLocally(email, password);
-}
+  let profile;
+  try {
+    profile = await loadCurrentSupabaseProfile(data.user.id, data.user.email ?? email);
+  } catch (profileError) {
+    await supabase.auth.signOut();
+    throw profileError;
+  }
+  if (!profile.is_active) {
+    await supabase.auth.signOut();
+    return null;
+  }
 
-async function authenticateLocally(email: string, password: string): Promise<User | null> {
-  const user = findUserByEmail(email);
-  if (!user) return null;
-  const credential = loadPasswordCredential(user.id);
-  const isValid = credential
-    ? await verifyPassword(password, credential)
-    : password === DEMO_PASSWORD;
-  if (!isValid) return null;
-  return user;
+  const employee: Employee = {
+    id: profile.id,
+    userId: profile.auth_user_id,
+    name: profile.name,
+    nameAr: profile.name_ar,
+    email: profile.email,
+    phone: profile.phone,
+    role: profile.role === 'admin' ? 'ADMIN' : 'EMPLOYEE',
+    hireDate: profile.hire_date ?? new Date().toISOString().slice(0, 10),
+    pettyCashLimit: profile.petty_cash_limit,
+    isActive: profile.is_active,
+    canEditTransactions: profile.can_edit_transactions,
+  };
+  const employeesById = new Map(loadEmployees().map((item) => [item.id, item]));
+  employeesById.set(employee.id, employee);
+  replaceEmployeesFromCloud([...employeesById.values()]);
+  await restoreCloudData();
+  await syncLocalCacheToCloud();
+  return userFromEmployee(employee);
 }
 
 export async function restoreSupabaseSession(): Promise<User | null> {
