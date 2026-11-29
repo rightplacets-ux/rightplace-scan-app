@@ -15,6 +15,25 @@ import { LanguageProvider, useLanguage } from '@/hooks/useLanguage';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { t } from '@/services/i18n';
 
+class LoginFallbackBoundary extends React.Component<
+  React.PropsWithChildren,
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('Application rendering failed; showing the login screen.', error, info);
+  }
+
+  render() {
+    return this.state.hasError ? <Login /> : this.props.children;
+  }
+}
+
 function FeatureGate({
   flag,
   children,
@@ -35,7 +54,9 @@ export default function App() {
   return (
     <LanguageProvider>
       <ThemeProvider>
-        <AppContent />
+        <LoginFallbackBoundary>
+          <AppContent />
+        </LoginFallbackBoundary>
       </ThemeProvider>
     </LanguageProvider>
   );

@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export type Json =
   | string
@@ -79,13 +79,21 @@ const supabaseKey =
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
   '';
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
-export const supabase = isSupabaseConfigured
-  ? createClient<Database>(supabaseUrl, supabaseKey, {
+let client: SupabaseClient<Database> | null = null;
+
+if (supabaseUrl && supabaseKey) {
+  try {
+    client = createClient<Database>(supabaseUrl, supabaseKey, {
       auth: {
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: true,
       },
-    })
-  : null;
+    });
+  } catch (error) {
+    console.error('Unable to initialize Supabase. Falling back to local sign-in.', error);
+  }
+}
+
+export const isSupabaseConfigured = client !== null;
+export const supabase = client;
