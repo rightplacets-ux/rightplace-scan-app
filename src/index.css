@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary: 146.2 96.1% 30.4%;
+  --primary-foreground: 0 0% 100%;
+  --ring: 146.2 96.1% 30.4%;
+  --accent: 152 38.5% 92.4%;
+  --accent-foreground: 134.3 55.4% 23.7%;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply antialiased text-slate-900 dark:text-slate-100;
+    background-color: #F5FAF7;
+  }
+  .dark body {
+    background-color: #0A100C;
+  }
+  /* Ensure Arabic fonts apply to Arabic script */
+  [dir="rtl"] body {
+    font-family: var(--font-arabic), system-ui, Tahoma, Arial, sans-serif;
+  }
+}
+
+@layer components {
+}
+
+[dir="rtl"] {
+  /* Flip common spacing utilities that Tailwind doesn't auto-flip */
+  .ml-auto { margin-right: auto !important; margin-left: 0 !important; }
+  .mr-2 { margin-right: 0 !important; margin-left: 0.5rem !important; }
+  .ml-2 { margin-left: 0 !important; margin-right: 0.5rem !important; }
+  .mr-1 { margin-right: 0 !important; margin-left: 0.25rem !important; }
+  .ml-1 { margin-left: 0 !important; margin-right: 0.25rem !important; }
+  .text-left { text-align: right !important; }
+  .text-right { text-align: left !important; }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
