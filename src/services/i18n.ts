@@ -166,6 +166,9 @@ export type TranslationKeys = {
   allocationSaveFailed: string;
   menu: string;
   mobileNavigation: string;
+  installApp: string;
+  installIosInstructions: string;
+  dismissInstallPrompt: string;
   rejectedByAdministrator: string;
   showPassword: string;
   hidePassword: string;
@@ -371,6 +374,9 @@ export const enTranslations: TranslationKeys = {
   allocationSaveFailed: 'Unable to save the allocation. Please try again.',
   menu: 'Menu',
   mobileNavigation: 'Mobile navigation',
+  installApp: 'Install App',
+  installIosInstructions: 'In Safari, tap Share, then Add to Home Screen.',
+  dismissInstallPrompt: 'Dismiss install prompt',
   rejectedByAdministrator: 'Rejected by administrator.',
   showPassword: 'Show password',
   hidePassword: 'Hide password',
@@ -576,6 +582,9 @@ export const arTranslations: TranslationKeys = {
   allocationSaveFailed: 'تعذر حفظ التخصيص. حاول مرة أخرى.',
   menu: 'القائمة',
   mobileNavigation: 'قائمة التنقل',
+  installApp: 'تثبيت التطبيق',
+  installIosInstructions: 'في Safari، اضغط على «مشاركة»، ثم اختر «إضافة إلى الشاشة الرئيسية».',
+  dismissInstallPrompt: 'إخفاء خيار تثبيت التطبيق',
   rejectedByAdministrator: 'مرفوض من المدير.',
   showPassword: 'إظهار كلمة المرور',
   hidePassword: 'إخفاء كلمة المرور',

@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { isFeatureEnabled, MODULE_ROUTES } from '@/services/featureFlags';
 import { tenantConfig } from '@/services/tenant';
+import { InstallAppButton } from './InstallAppButton';
 
 const mobileNavItems = [
   { route: '/', label: 'home', flag: null },
@@ -76,6 +77,7 @@ export function Header({ className }: { className?: string }) {
         >
           <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
         </button>
+        <InstallAppButton />
         <ThemeToggle />
         <LanguageToggle />
         {user && (

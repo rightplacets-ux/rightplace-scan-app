@@ -7,6 +7,7 @@ import { t } from '@/services/i18n';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { LanguageToggle } from '@/components/layout/LanguageToggle';
+import { InstallAppButton } from '@/components/layout/InstallAppButton';
 import { ThemeToggle } from '@/components/layout/ThemeToggle';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -69,6 +70,7 @@ export function Login() {
       style={{ direction: 'ltr' }}
     >
       <div className="absolute right-4 top-4 z-30 flex items-center gap-2">
+        <InstallAppButton />
         <LanguageToggle />
         <ThemeToggle />
       </div>
