@@ -23,7 +23,11 @@ export function ProjectsPage() {
   const config = tenantConfig.getConfig();
   const uploadInput = useRef<HTMLInputElement>(null);
   const projects = useMemo(() => loadProjects(), []);
-  const { receipts: allReceipts, refresh: refreshTransactions } = useLiveTransactions();
+  const {
+    receipts: allReceipts,
+    refresh: refreshTransactions,
+    error: transactionError,
+  } = useLiveTransactions();
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>(() => loadProjectFiles());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ src: string; name: string; mimeType?: string } | null>(null);
@@ -156,7 +160,9 @@ export function ProjectsPage() {
               </Button>
             </div>
           </div>
-          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          {(error || transactionError) && (
+            <p role="alert" className="text-sm text-red-600">{error || transactionError}</p>
+          )}
 
           <Card>
             <CardHeader><CardTitle className="text-lg">{t('projectDetailsFiles', lang)}</CardTitle></CardHeader>

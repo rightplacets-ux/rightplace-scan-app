@@ -44,7 +44,7 @@ export function ScannerPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { lang } = useLanguage();
-  const { receipts, refresh } = useLiveTransactions();
+  const { receipts, refresh, error: transactionError } = useLiveTransactions();
   const config = tenantConfig.getConfig();
   const videoRef = useRef<HTMLVideoElement>(null);
   const extractionRunRef = useRef(0);
@@ -409,6 +409,9 @@ export function ScannerPage() {
           </div>
         )}
 
+        {transactionError && (
+          <p role="alert" className="text-sm text-red-600">{transactionError}</p>
+        )}
         {message.text && (
           <div className={cn(
             'rounded-xl p-3 text-sm flex items-center gap-2',

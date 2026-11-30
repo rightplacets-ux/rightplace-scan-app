@@ -16,7 +16,12 @@ function isObject(value: unknown): value is CloudObject {
 }
 
 function reportCloudFailure(operation: string, error: unknown): void {
-  console.error(`Supabase ${operation} failed.`, error);
+  const message = isObject(error) && typeof error.message === 'string'
+    ? error.message
+    : error instanceof Error
+      ? error.message
+      : String(error);
+  console.error(`Supabase ${operation} failed: ${message}`, error);
 }
 
 async function getActiveUserId(): Promise<string | null> {
@@ -169,18 +174,42 @@ export async function restoreCloudData(): Promise<void> {
   const userId = await getActiveUserId();
   if (!userId) return;
 
-  const [profileResult, projectResult, allocationResult] = await Promise.all([
+  const [profileResult, projectResult, allocationResult] = await Promise.allSettled([
     supabase.from('profiles').select('*'),
     supabase.from('projects').select('id, payload'),
     supabase.from('petty_cash_allocations').select('id, payload'),
   ]);
-  if (profileResult.error) throw profileResult.error;
-  if (projectResult.error) throw projectResult.error;
-  if (allocationResult.error) throw allocationResult.error;
 
-  if (profileResult.data.length > 0) {
+  const profiles = profileResult.status === 'fulfilled' && !profileResult.value.error
+    ? profileResult.value.data
+    : undefined;
+  if (profileResult.status === 'rejected') {
+    reportCloudFailure('profiles restore', profileResult.reason);
+  } else if (profileResult.value.error) {
+    reportCloudFailure('profiles restore', profileResult.value.error);
+  }
+
+  const projectRows = projectResult.status === 'fulfilled' && !projectResult.value.error
+    ? projectResult.value.data
+    : undefined;
+  if (projectResult.status === 'rejected') {
+    reportCloudFailure('projects restore', projectResult.reason);
+  } else if (projectResult.value.error) {
+    reportCloudFailure('projects restore', projectResult.value.error);
+  }
+
+  const allocationRows = allocationResult.status === 'fulfilled' && !allocationResult.value.error
+    ? allocationResult.value.data
+    : undefined;
+  if (allocationResult.status === 'rejected') {
+    reportCloudFailure('petty_cash_allocations restore', allocationResult.reason);
+  } else if (allocationResult.value.error) {
+    reportCloudFailure('petty_cash_allocations restore', allocationResult.value.error);
+  }
+
+  if (profiles && profiles.length > 0) {
     const employeesById = new Map<string, Employee>();
-    profileResult.data.forEach((profile) => {
+    profiles.forEach((profile) => {
       const payload = isObject(profile.payload) ? profile.payload : {};
       employeesById.set(profile.id, {
         id: profile.id,
@@ -197,19 +226,19 @@ export async function restoreCloudData(): Promise<void> {
       });
     });
     replaceEmployeesFromCloud(Array.from(employeesById.values()));
-  } else {
+  } else if (profiles) {
     replaceEmployeesFromCloud([]);
   }
-  const projects = projectResult.data.flatMap((row) => {
+  const projects = projectRows?.flatMap((row) => {
     const project = payloadFromCloudRow<Project>(row);
     return project ? [project] : [];
   });
-  replaceProjectsFromCloud(projects);
-  const allocations = allocationResult.data.flatMap((row) => {
+  if (projects) replaceProjectsFromCloud(projects);
+  const allocations = allocationRows?.flatMap((row) => {
     const allocation = payloadFromCloudRow<PettyCashAllocation>(row);
     return allocation ? [allocation] : [];
   });
-  replaceAllocationsFromCloud(allocations);
+  if (allocations) replaceAllocationsFromCloud(allocations);
 }
 
 export async function syncLocalCacheToCloud(): Promise<void> {

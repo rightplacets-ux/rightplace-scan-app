@@ -59,7 +59,7 @@ function receiptFromRow(row: ReceiptRow): Receipt {
   const filename = imageUrl?.split('/').pop()?.split('?')[0];
   return {
     id: row.id,
-    employeeId: row.user_id,
+    employeeId: row.user_id || '',
     employeeName: row.user_name || '',
     employeeNameAr: '',
     projectId: row.project_name || undefined,
@@ -89,7 +89,7 @@ function pettyCashFromRow(row: PettyCashRow): PettyCashEntry {
   return {
     id: row.id,
     receiptId: row.receipt_id,
-    employeeId: row.user_id,
+    employeeId: row.user_id || '',
     employeeName: row.user_name || '',
     vendorName: row.vendor || '',
     amount: numericValue(row.amount),

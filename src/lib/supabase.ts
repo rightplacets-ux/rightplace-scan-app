@@ -42,11 +42,6 @@ interface EmployeePayloadRow extends PayloadRow {
   employee_id: string;
 }
 
-interface AccountRequestPayloadRow extends EmployeePayloadRow {
-  change_type: 'email' | 'password';
-  status: 'pending' | 'approved' | 'rejected';
-}
-
 interface LiveReceiptRow extends Record<string, unknown> {
   id: string;
   user_id: string;
@@ -76,7 +71,6 @@ export interface Database {
       petty_cash_allocations: Table<EmployeePayloadRow>;
       receipts: Table<LiveReceiptRow>;
       petty_cash: Table<LivePettyCashRow>;
-      account_change_requests: Table<AccountRequestPayloadRow>;
     };
     Views: Record<string, never>;
     Functions: {
