@@ -119,6 +119,59 @@ export function exportReceiptsToXLSX(
   }
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character] ?? character);
+}
+
+export function exportReceiptsToPDF(
+  receipts: Receipt[],
+  lang: 'en' | 'ar' = 'en'
+): void {
+  if (receipts.length === 0) throw new Error('There are no receipts to export.');
+  const reportWindow = window.open('', '_blank');
+  if (!reportWindow) throw new Error('Allow pop-ups to generate the PDF report.');
+  reportWindow.opener = null;
+  const rows = receipts.map((receipt) => {
+    const row = rowFromReceipt(receipt, lang);
+    return `<tr>${Object.values(row).map((value) =>
+      `<td>${escapeHtml(String(value))}</td>`
+    ).join('')}</tr>`;
+  }).join('');
+  const headers = Object.keys(rowFromReceipt(receipts[0], lang))
+    .map((header) => `<th>${escapeHtml(header)}</th>`)
+    .join('');
+  const title = lang === 'ar' ? 'تقرير الإيصالات' : 'Receipt report';
+  reportWindow.document.write(`<!doctype html>
+    <html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
+      <head>
+        <meta charset="utf-8">
+        <title>${title}</title>
+        <style>
+          body{font:12px Arial,sans-serif;color:#17211b;margin:24px}
+          h1{font-size:20px;margin-bottom:4px}
+          p{color:#53615a;margin-top:0}
+          table{width:100%;border-collapse:collapse;font-size:10px}
+          th,td{border:1px solid #cbd5cf;padding:6px;text-align:start;overflow-wrap:anywhere}
+          th{background:#e4f3ec}
+          @media print{body{margin:10mm} tr{break-inside:avoid}}
+        </style>
+      </head>
+      <body>
+        <h1>${title}</h1>
+        <p>${escapeHtml(new Date().toLocaleDateString(lang === 'ar' ? 'ar-AE' : 'en-AE'))} · ${receipts.length}</p>
+        <table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>
+        <script>window.addEventListener('load',function(){window.focus();window.print();});</script>
+      </body>
+    </html>`);
+  reportWindow.document.close();
+}
+
 /**
  * POST a single receipt + compressed image to Google Apps Script Web App.
  * Returns the response JSON. Throws if not configured or request fails.

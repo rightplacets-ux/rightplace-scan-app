@@ -8,6 +8,30 @@ export interface CredentialChanges {
 interface CredentialUpdateResponse {
   userId: string;
   email: string;
+  error?: string;
+}
+
+export async function getSupabaseFunctionError(error: unknown): Promise<Error> {
+  const context = typeof error === 'object' && error !== null && 'context' in error
+    ? error.context
+    : null;
+  if (context instanceof Response) {
+    try {
+      const body: unknown = await context.clone().json();
+      if (
+        typeof body === 'object' &&
+        body !== null &&
+        'error' in body &&
+        typeof body.error === 'string'
+      ) {
+        return new Error(body.error);
+      }
+    } catch (parseError) {
+      console.warn('Unable to parse the Supabase function error response.', parseError);
+    }
+  }
+  if (error instanceof Error) return error;
+  return new Error(String(error));
 }
 
 export async function updateSupabaseCredentials(
@@ -61,7 +85,8 @@ export async function updateSupabaseCredentials(
       },
     }
   );
-  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+  if (error) throw await getSupabaseFunctionError(error);
   if (!data?.userId || !data.email) {
     throw new Error('The credential service returned an invalid response.');
   }

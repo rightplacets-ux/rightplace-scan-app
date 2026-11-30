@@ -9,15 +9,18 @@ import {
   Trash2,
   X,
   Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { updateSupabaseCredentials } from '@/services/supabaseCredentials';
+import {
+  getSupabaseFunctionError,
+  updateSupabaseCredentials,
+} from '@/services/supabaseCredentials';
 import {
   loadEmployees,
   saveEmployees,
-  loadProjects,
 } from '@/services/storage';
 import { formatCurrency, formatDate, generateId } from '@/lib/utils';
 import { receiptCategoryLabel, t } from '@/services/i18n';
@@ -25,7 +28,6 @@ import type {
   Employee,
   Receipt,
   ReceiptStatus,
-  Project,
   Role,
 } from '@/types';
 import { Badge } from '@/components/ui/badge';
@@ -36,7 +38,9 @@ import { Label } from '@/components/ui/label';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
 import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { useLiveProjects } from '@/hooks/useLiveProjects';
 import { saveReceiptToCloud } from '@/services/liveTransactions';
+import { approveReceiptWithExpense } from '@/services/liveTransactions';
 
 type EmployeeDialogMode = 'add' | 'edit' | 'password';
 
@@ -67,14 +71,15 @@ export function AdminPage() {
     refresh: refreshTransactions,
     error: transactionError,
   } = useLiveTransactions();
+  const { projects, error: projectError } = useLiveProjects();
   const [employees, setEmployees] = useState<Employee[]>(() => loadEmployees());
   const [saveError, setSaveError] = useState('');
   const [employeeDialog, setEmployeeDialog] = useState<EmployeeDialogMode | null>(null);
   const [employeeForm, setEmployeeForm] = useState<EmployeeFormValues>(EMPTY_EMPLOYEE_FORM);
   const [employeeError, setEmployeeError] = useState('');
+  const [showEmployeePassword, setShowEmployeePassword] = useState(false);
   const [previewingReceipt, setPreviewingReceipt] = useState<Receipt | null>(null);
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
-  const [projects] = useState<Project[]>(() => loadProjects());
 
   const pendingReceipts = useMemo(
     () => receipts.filter((receipt) => receipt.status === 'pending'),
@@ -92,12 +97,16 @@ export function AdminPage() {
       ...(status === 'rejected' ? { rejectionReason: t('rejectedByAdministrator', lang) } : {}),
     };
     try {
-      await saveReceiptToCloud(updatedReceipt);
+      if (status === 'approved') {
+        await approveReceiptWithExpense(receiptId);
+      } else {
+        await saveReceiptToCloud(updatedReceipt);
+      }
       await refreshTransactions();
       setSaveError('');
     } catch (error) {
       console.error('Unable to update receipt status.', error);
-      setSaveError(t('saveFailed', lang));
+      setSaveError(error instanceof Error ? error.message : t('saveFailed', lang));
     }
   };
 
@@ -116,12 +125,14 @@ export function AdminPage() {
           }
         : EMPTY_EMPLOYEE_FORM
     );
+    setShowEmployeePassword(false);
     setEmployeeDialog(mode);
   };
 
   const closeEmployeeDialog = () => {
     setEmployeeDialog(null);
     setEmployeeError('');
+    setShowEmployeePassword(false);
   };
 
   const saveEmployee = async (event: FormEvent<HTMLFormElement>) => {
@@ -160,7 +171,10 @@ export function AdminPage() {
         if (!supabase || !isSupabaseConfigured) {
           throw new Error('Supabase is not configured; employee accounts cannot be created.');
         }
-        const { data, error } = await supabase.functions.invoke<{ employee: Employee }>(
+        const { data, error } = await supabase.functions.invoke<{
+          employee?: Employee;
+          error?: string;
+        }>(
           'admin-create-employee',
           {
             body: {
@@ -173,7 +187,8 @@ export function AdminPage() {
             },
           }
         );
-        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+        if (error) throw await getSupabaseFunctionError(error);
         if (!data?.employee?.id || !data.employee.userId) {
           throw new Error('The employee account service returned an invalid response.');
         }
@@ -237,7 +252,7 @@ export function AdminPage() {
       setSaveError('');
     } catch (error) {
       console.error('Unable to save employee account.', error);
-      setEmployeeError(t('saveFailed', lang));
+      setEmployeeError(error instanceof Error ? error.message : t('saveFailed', lang));
     }
   };
 
@@ -330,6 +345,7 @@ export function AdminPage() {
 
       {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
       {transactionError && <p role="alert" className="text-sm text-red-600">{transactionError}</p>}
+      {projectError && <p role="alert" className="text-sm text-red-600">{projectError}</p>}
 
       <Card>
         <CardHeader>
@@ -554,28 +570,52 @@ export function AdminPage() {
                     <Label htmlFor="employee-password">
                       {employeeDialog === 'add' ? t('initialPassword', lang) : t('newPassword', lang)}
                     </Label>
-                    <Input
-                      id="employee-password"
-                      type="password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      required
-                      value={employeeForm.password}
-                      onChange={(event) => setEmployeeForm({ ...employeeForm, password: event.target.value })}
-                    />
+                    <div className="flex items-center gap-1">
+                      <Input
+                        id="employee-password"
+                        type={showEmployeePassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        minLength={8}
+                        required
+                        value={employeeForm.password}
+                        onChange={(event) => setEmployeeForm({ ...employeeForm, password: event.target.value })}
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t(showEmployeePassword ? 'hidePassword' : 'showPassword', lang)}
+                        title={t(showEmployeePassword ? 'hidePassword' : 'showPassword', lang)}
+                        onClick={() => setShowEmployeePassword((visible) => !visible)}
+                      >
+                        {showEmployeePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {employeeDialog === 'edit' && (
                   <div className="space-y-2">
                     <Label htmlFor="employee-reset-password">{t('resetPasswordOptional', lang)}</Label>
-                    <Input
-                      id="employee-reset-password"
-                      type="password"
-                      autoComplete="new-password"
-                      minLength={8}
-                      value={employeeForm.password}
-                      onChange={(event) => setEmployeeForm({ ...employeeForm, password: event.target.value })}
-                    />
+                    <div className="flex items-center gap-1">
+                      <Input
+                        id="employee-reset-password"
+                        type={showEmployeePassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        minLength={8}
+                        value={employeeForm.password}
+                        onChange={(event) => setEmployeeForm({ ...employeeForm, password: event.target.value })}
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t(showEmployeePassword ? 'hidePassword' : 'showPassword', lang)}
+                        title={t(showEmployeePassword ? 'hidePassword' : 'showPassword', lang)}
+                        onClick={() => setShowEmployeePassword((visible) => !visible)}
+                      >
+                        {showEmployeePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {employeeError && <p role="alert" className="text-sm text-red-600">{employeeError}</p>}

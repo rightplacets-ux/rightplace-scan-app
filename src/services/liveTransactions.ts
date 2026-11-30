@@ -7,6 +7,8 @@ type PettyCashRow = Database['public']['Tables']['petty_cash']['Row'];
 export interface PettyCashEntry {
   id: string;
   receiptId: string | null;
+  type: 'expense' | 'allocation' | 'correction';
+  description: string;
   employeeId: string;
   employeeName: string;
   vendorName: string;
@@ -33,6 +35,7 @@ function categoryValue(value: string): ReceiptCategory {
     'building-materials',
     'electrical',
     'plumbing',
+    'office',
     'tools',
     'hospitality',
     'other',
@@ -89,6 +92,8 @@ function pettyCashFromRow(row: PettyCashRow): PettyCashEntry {
   return {
     id: row.id,
     receiptId: row.receipt_id,
+    type: row.type === 'allocation' || row.type === 'correction' ? row.type : 'expense',
+    description: row.description || row.vendor || '',
     employeeId: row.user_id || '',
     employeeName: row.user_name || '',
     vendorName: row.vendor || '',
@@ -212,6 +217,8 @@ export async function savePettyCashToCloud(entry: PettyCashEntry): Promise<void>
   const row: PettyCashRow = {
     id: entry.id,
     receipt_id: entry.receiptId,
+    type: entry.type,
+    description: entry.description,
     user_id: entry.employeeId,
     user_name: entry.employeeName,
     vendor: entry.vendorName,
@@ -227,6 +234,14 @@ export async function savePettyCashToCloud(entry: PettyCashEntry): Promise<void>
     created_at: entry.createdAt,
   };
   const { error } = await client.from('petty_cash').upsert(row, { onConflict: 'id' });
+  if (error) throw error;
+}
+
+export async function approveReceiptWithExpense(receiptId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client.rpc('approve_receipt_with_expense', {
+    p_receipt_id: receiptId,
+  });
   if (error) throw error;
 }
 

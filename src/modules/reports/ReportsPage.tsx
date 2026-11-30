@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Download, Eye, FileSpreadsheet, Pencil } from 'lucide-react';
+import { Download, Eye, FileSpreadsheet, FileText, Pencil } from 'lucide-react';
 import { useLanguage } from '@/hooks/useLanguage';
-import { loadEmployees, loadProjects } from '@/services/storage';
-import { exportReceiptsToCSV, exportReceiptsToXLSX } from '@/services/cloudSync';
+import { loadEmployees } from '@/services/storage';
+import { exportReceiptsToCSV, exportReceiptsToPDF, exportReceiptsToXLSX } from '@/services/cloudSync';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
 import { t } from '@/services/i18n';
@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
 import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { useLiveProjects } from '@/hooks/useLiveProjects';
 import { saveReceiptToCloud } from '@/services/liveTransactions';
 
 export function ReportsPage() {
@@ -32,7 +33,7 @@ export function ReportsPage() {
     () => isAdmin(role) ? allReceipts : allReceipts.filter((receipt) => receipt.employeeId === user?.id),
     [allReceipts, role, user?.id]
   );
-  const projects = useMemo(() => loadProjects(), []);
+  const { projects, error: projectError } = useLiveProjects();
   const employees = useMemo(() => loadEmployees(), []);
   const canEditTransactions = canEditTransactionHistory(
     role,
@@ -59,6 +60,14 @@ export function ReportsPage() {
 
   const exportCsv = () => exportReceiptsToCSV(receipts, {}, lang);
   const exportSpreadsheet = () => exportReceiptsToXLSX(receipts, lang);
+  const exportPdf = () => {
+    try {
+      exportReceiptsToPDF(receipts, lang);
+      setSaveError('');
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : t('saveFailed', lang));
+    }
+  };
   const updateReceipt = async (updatedReceipt: Receipt) => {
     if (!canEditTransactions) return;
     try {
@@ -80,8 +89,8 @@ export function ReportsPage() {
           <h1 className="text-2xl font-bold">{t('reports', lang)}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">{t('kpiTitle', lang)}</p>
         </div>
-        {(transactionError || saveError) && (
-          <p role="alert" className="text-sm text-red-600">{saveError || transactionError}</p>
+        {(transactionError || saveError || projectError) && (
+          <p role="alert" className="text-sm text-red-600">{saveError || transactionError || projectError}</p>
         )}
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={exportCsv}>
@@ -89,6 +98,9 @@ export function ReportsPage() {
           </Button>
           <Button variant="outline" size="sm" onClick={exportSpreadsheet}>
             <FileSpreadsheet className="h-4 w-4" /> Excel
+          </Button>
+          <Button variant="outline" size="sm" onClick={exportPdf}>
+            <FileText className="h-4 w-4" /> PDF
           </Button>
         </div>
       </div>

@@ -6,6 +6,7 @@ const RECEIPT_CATEGORIES: ReceiptCategory[] = [
   'building-materials',
   'electrical',
   'plumbing',
+  'office',
   'tools',
   'hospitality',
   'other',
@@ -27,11 +28,17 @@ function mimeTypeForFile(file: File): string {
   return 'image/jpeg';
 }
 
+function amountValue(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return Number.NaN;
+  return Number(value.replace(/[^\d.-]/g, ''));
+}
+
 function asExtraction(value: unknown): ReceiptAIExtraction | null {
   if (!value || typeof value !== 'object') return null;
   const parsed = value as Record<string, unknown>;
-  const totalAmount = Number(parsed.totalAmount ?? parsed.total_amount);
-  const vatAmount = Number(parsed.vatAmount ?? parsed.vat_amount);
+  const totalAmount = amountValue(parsed.totalAmount ?? parsed.total_amount ?? parsed.amount);
+  const vatAmount = amountValue(parsed.vatAmount ?? parsed.vat_amount);
   const receiptDate = typeof parsed.receiptDate === 'string'
     ? parsed.receiptDate
     : typeof parsed.receipt_date === 'string'
@@ -44,9 +51,17 @@ function asExtraction(value: unknown): ReceiptAIExtraction | null {
       : '';
   if (!vendorName.trim() || !Number.isFinite(totalAmount) || totalAmount <= 0) return null;
 
-  const category = typeof parsed.category === 'string' &&
-    RECEIPT_CATEGORIES.includes(parsed.category as ReceiptCategory)
-    ? parsed.category as ReceiptCategory
+  const categoryText = typeof parsed.category === 'string'
+    ? parsed.category.trim().toLowerCase().replace(/[\s_]+/g, '-')
+    : '';
+  const categoryAliases: Record<string, ReceiptCategory> = {
+    materials: 'building-materials',
+    'building-material': 'building-materials',
+    office: 'office',
+  };
+  const normalizedCategory = categoryAliases[categoryText] ?? categoryText;
+  const category = RECEIPT_CATEGORIES.includes(normalizedCategory as ReceiptCategory)
+    ? normalizedCategory as ReceiptCategory
     : 'other';
   const computedVat = Math.round((totalAmount * 5 / 105 + Number.EPSILON) * 100) / 100;
   const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(receiptDate)
@@ -56,18 +71,28 @@ function asExtraction(value: unknown): ReceiptAIExtraction | null {
     parsedDate.toISOString().slice(0, 10) === receiptDate
     ? receiptDate
     : new Date().toISOString().slice(0, 10);
-  const actualVat = Number.isFinite(vatAmount) && vatAmount >= 0 ? vatAmount : computedVat;
+  const actualVat = Number.isFinite(vatAmount) && vatAmount > 0 ? vatAmount : computedVat;
   const confidence = Number(parsed.confidence ?? 0.85);
 
   return {
     receiptDate: safeDate,
     vendorName: vendorName.trim(),
     vendorNameAr: typeof parsed.vendorNameAr === 'string' ? parsed.vendorNameAr : undefined,
+    vendorTrn: typeof parsed.vendorTrn === 'string'
+      ? parsed.vendorTrn
+      : typeof parsed.vendor_trn === 'string'
+        ? parsed.vendor_trn
+        : undefined,
     subtotalAmount: Math.max(0, totalAmount - actualVat),
     vatAmount: actualVat,
     totalAmount,
     category,
     notes: typeof parsed.notes === 'string' ? parsed.notes : undefined,
+    itemsSummary: typeof parsed.itemsSummary === 'string'
+      ? parsed.itemsSummary
+      : typeof parsed.items_summary === 'string'
+        ? parsed.items_summary
+        : undefined,
     confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.85,
   };
 }
@@ -76,7 +101,7 @@ async function extractWithGemini(file: File): Promise<ReceiptAIExtraction> {
   const { data } = dataUrlParts(await fileToDataUrl(file));
   const mimeType = mimeTypeForFile(file);
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -84,7 +109,7 @@ async function extractWithGemini(file: File): Promise<ReceiptAIExtraction> {
         contents: [{
           parts: [
             {
-              text: 'Extract this receipt. Return only JSON with vendorName, receiptDate (YYYY-MM-DD), totalAmount (tax-inclusive), vatAmount, category (one of fuel, building-materials, electrical, plumbing, tools, hospitality, other), notes, confidence (0-1). Use AED and a 5% VAT calculation only when the tax is not printed. Do not invent missing values; use an empty vendorName and 0 for an unreadable total.',
+              text: 'Read this receipt and return only JSON with vendor, receipt_date (YYYY-MM-DD), amount (total including VAT), vat_amount, category (one of Electrical, Plumbing, Materials, Fuel, Tools, Office, Other), vendor_trn, items_summary, and confidence (0-1). Map category labels to these exact values. Use the printed VAT amount; when VAT is not printed, calculate VAT as 5/105 of the tax-inclusive total. Do not guess missing values: use an empty vendor and 0 for an unreadable total.',
             },
             { inline_data: { mime_type: mimeType, data } },
           ],
@@ -143,6 +168,7 @@ function categoryFromText(text: string): ReceiptCategory {
   if (/plumb|pipe|faucet|valve|سباكة/.test(value)) return 'plumbing';
   if (/tool|drill|screwdriver|hammer|معدات/.test(value)) return 'tools';
   if (/cement|tile|building material|hardware|مواد بناء/.test(value)) return 'building-materials';
+  if (/office|stationery|printer|paper|مكتبي|قرطاسية/.test(value)) return 'office';
   if (/restaurant|catering|hospitality|cafe|مطعم|ضيافة/.test(value)) return 'hospitality';
   return 'other';
 }
@@ -153,7 +179,8 @@ function parseOcrText(text: string): ReceiptAIExtraction {
     [...line.matchAll(/(?:AED|د\.إ|دإ)?\s*([\d,]+(?:\.\d{1,2})?)/gi)]
       .map((match) => Number(match[1].replace(/,/g, '')))
       .filter((amount) => Number.isFinite(amount) && amount > 0);
-  const totalLine = lines.find((line) => /grand total|total due|amount due|net total|total/i.test(line));
+  const totalLine = lines.find((line) => /grand total|total due|amount due|net payable/i.test(line)) ||
+    lines.find((line) => /\btotal\b/i.test(line) && !/\bsub\s*total\b|\bvat\b|\btax\b/i.test(line));
   const totalAmount = totalLine ? amountsIn(totalLine).pop() : undefined;
   const allAmounts = lines.flatMap(amountsIn);
   const inferredTotal = totalAmount ?? Math.max(0, ...allAmounts);
@@ -175,11 +202,19 @@ function parseOcrText(text: string): ReceiptAIExtraction {
     !/receipt|invoice|tax|vat|total|date|tel|phone|trn|www\.|https?:|^\d/.test(line.toLowerCase()) &&
     !/\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(line)
   ) || '';
+  const vendorTrn = text.match(/\b(?:trn|tax registration(?: number)?)\s*[:#-]?\s*([0-9][0-9\s-]{8,18}[0-9])\b/i)?.[1]
+    ?.replace(/[\s-]/g, '');
+  const itemsSummary = lines
+    .filter((line) => amountsIn(line).length > 0 && !/total|vat|tax|subtotal|trn/i.test(line.toLowerCase()))
+    .slice(0, 8)
+    .join('; ');
   const computedVat = Math.round((inferredTotal * 5 / 105 + Number.EPSILON) * 100) / 100;
   const actualVat = vatAmount ?? computedVat;
   return {
     receiptDate,
     vendorName,
+    vendorTrn,
+    itemsSummary: itemsSummary || undefined,
     subtotalAmount: Math.max(0, inferredTotal - actualVat),
     vatAmount: actualVat,
     totalAmount: inferredTotal,

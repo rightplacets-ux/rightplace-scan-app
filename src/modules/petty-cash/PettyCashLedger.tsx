@@ -6,7 +6,7 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { canEditTransactionHistory, isAdmin } from '@/services/auth';
 import { t } from '@/services/i18n';
 import { tenantConfig } from '@/services/tenant';
-import { loadEmployees, loadProjects, loadAllocations, saveAllocations } from '@/services/storage';
+import { loadEmployees, loadAllocations, saveAllocations } from '@/services/storage';
 import { formatCurrency, formatDate, generateId } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,8 +15,9 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
-import type { Employee, Receipt, PettyCashAllocation, Project } from '@/types';
+import type { Employee, Receipt, PettyCashAllocation } from '@/types';
 import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { useLiveProjects } from '@/hooks/useLiveProjects';
 import {
   deleteReceiptFromCloud,
   saveReceiptToCloud,
@@ -34,12 +35,12 @@ export function PettyCashLedger() {
     refresh: refreshTransactions,
     error: transactionError,
   } = useLiveTransactions();
+  const { projects, error: projectError } = useLiveProjects();
 
   const [allocations, setAllocations] = useState<PettyCashAllocation[]>(() => loadAllocations());
   const [employees] = useState<Employee[]>(() =>
     loadEmployees().filter((employee) => employee.role === 'EMPLOYEE' && employee.isActive)
   );
-  const [projects] = useState<Project[]>(() => loadProjects());
   const [allocating, setAllocating] = useState(false);
   const [error, setError] = useState('');
   const [previewingReceipt, setPreviewingReceipt] = useState<Receipt | null>(null);
@@ -241,8 +242,8 @@ export function PettyCashLedger() {
           </Button>
         )}
       </div>
-      {(error || transactionError) && (
-        <p role="alert" className="text-sm text-red-600">{error || transactionError}</p>
+      {(error || transactionError || projectError) && (
+        <p role="alert" className="text-sm text-red-600">{error || transactionError || projectError}</p>
       )}
 
       {admin && (

@@ -1,14 +1,14 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, Upload, Send, AlertCircle, AlertTriangle, Image as ImageIcon, Eye, FileText } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
 import { receiptCategoryLabel, t } from '@/services/i18n';
-import { loadProjects } from '@/services/storage';
 import { isDuplicateReceipt, generateId, getSupportedFileMimeType } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
 import type { Receipt, ReceiptAIExtraction, ReceiptCategory } from '@/types';
 import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { useLiveProjects } from '@/hooks/useLiveProjects';
 import {
   savePettyCashToCloud,
   saveReceiptToCloud,
@@ -35,6 +35,7 @@ const RECEIPT_CATEGORIES: ReceiptCategory[] = [
   'building-materials',
   'electrical',
   'plumbing',
+  'office',
   'tools',
   'hospitality',
   'other',
@@ -45,12 +46,17 @@ export function ScannerPage() {
   const { user } = useAuth();
   const { lang } = useLanguage();
   const { receipts, refresh, error: transactionError } = useLiveTransactions();
+  const { projects, error: projectError } = useLiveProjects();
   const config = tenantConfig.getConfig();
   const videoRef = useRef<HTMLVideoElement>(null);
   const extractionRunRef = useRef(0);
+  const uploadRunRef = useRef(0);
 
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -76,7 +82,6 @@ export function ScannerPage() {
     paidFromPettyCash: false,
   });
 
-  const projects = useMemo(() => loadProjects(), []);
   const duplicateKey = `${form.receiptDate}|${form.vendorName.trim().toLowerCase()}|${form.totalAmount}`;
   const hasDuplicate = Boolean(
     form.vendorName.trim() &&
@@ -107,7 +112,7 @@ export function ScannerPage() {
         vatAmount: data.vatAmount.toFixed(2),
         totalAmount: data.totalAmount.toFixed(2),
         category: data.category,
-        notes: data.notes || '',
+        notes: [data.itemsSummary, data.notes].filter(Boolean).join(' — '),
       }));
       const isDup = isDuplicateReceipt(receipts, {
         receiptDate: data.receiptDate,
@@ -119,29 +124,58 @@ export function ScannerPage() {
         text: isDup ? t('duplicateWarning', lang) : t('receiptDetailsExtracted', lang),
         type: isDup ? 'warning' : 'success',
       });
-    } catch {
+    } catch (error) {
+      console.error('Receipt field extraction failed.', error);
       if (extractionRun === extractionRunRef.current) {
-        setMessage({ text: t('extractionFailed', lang), type: 'error' });
+        setMessage({
+          text: error instanceof Error ? error.message : t('extractionFailed', lang),
+          type: 'error',
+        });
       }
     } finally {
       if (extractionRun === extractionRunRef.current) setExtracting(false);
     }
   }, [imageFile, receipts, lang]);
 
-  const handleSelectedFile = useCallback((file: File | undefined) => {
+  const handleSelectedFile = useCallback(async (file: File | undefined) => {
     if (!file) return;
     const mimeType = getSupportedFileMimeType(file);
     if (!mimeType) {
       setMessage({ text: t('invalidReceiptFile', lang), type: 'error' });
       return;
     }
+    if (!user) {
+      setMessage({ text: t('signInToSubmitReceipt', lang), type: 'error' });
+      return;
+    }
+    const uploadRun = ++uploadRunRef.current;
+    const receiptId = generateId();
     const previewUrl = URL.createObjectURL(file);
     setImageFile(file);
     setImagePreview(previewUrl);
+    setUploadedImageUrl(null);
+    setSelectedReceiptId(receiptId);
     setExtracted(null);
     setConfirmedDuplicateKey('');
-    void handleExtract(file);
-  }, [lang, handleExtract]);
+    setUploading(true);
+    setMessage({ text: '', type: 'success' });
+    try {
+      const imageUrl = await uploadReceiptFile(file, user.id, receiptId);
+      if (uploadRun !== uploadRunRef.current) return;
+      setUploadedImageUrl(imageUrl);
+      await handleExtract(file);
+    } catch (error) {
+      console.error('Unable to upload receipt file to Supabase Storage.', error);
+      if (uploadRun === uploadRunRef.current) {
+        setMessage({
+          text: error instanceof Error ? error.message : t('receiptSaveFailed', lang),
+          type: 'error',
+        });
+      }
+    } finally {
+      if (uploadRun === uploadRunRef.current) setUploading(false);
+    }
+  }, [lang, handleExtract, user]);
 
   const handleImageChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     handleSelectedFile(event.target.files?.[0]);
@@ -204,7 +238,7 @@ export function ScannerPage() {
   }, [cameraStream]);
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imagePreview || !imageFile) {
+    if (!imagePreview || !imageFile || !uploadedImageUrl || !selectedReceiptId) {
       setMessage({ text: t('receiptImageRequired', lang), type: 'error' });
       return;
     }
@@ -238,13 +272,11 @@ export function ScannerPage() {
       const storedMimeType = attachmentMimeType;
       const storedFileName = imageFile.name;
       const project = projects.find((item) => item.id === form.projectId);
-      const receiptId = generateId();
-      const imageUrl = await uploadReceiptFile(imageFile, user.id, receiptId);
       const receipt: Receipt = {
-        id: receiptId,
+        id: selectedReceiptId,
         employeeId: user.id,
-        employeeName: user!.name,
-        employeeNameAr: user!.nameAr,
+        employeeName: user.name,
+        employeeNameAr: user.nameAr,
         projectId: form.projectId || undefined,
         projectName: project?.name,
         projectNameAr: project?.nameAr,
@@ -259,10 +291,10 @@ export function ScannerPage() {
         currency: config.currency,
         status: 'pending',
         notes: form.notes || undefined,
-        imageUrl,
+        imageUrl: uploadedImageUrl,
         attachmentName: storedFileName,
         attachmentMimeType: storedMimeType,
-        attachmentDataUrl: imageUrl,
+        attachmentDataUrl: uploadedImageUrl,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isDuplicate: duplicateCandidate,
@@ -273,6 +305,8 @@ export function ScannerPage() {
         await savePettyCashToCloud({
           id: generateId(),
           receiptId: receipt.id,
+          type: 'expense',
+          description: receipt.vendorName,
           employeeId: receipt.employeeId,
           employeeName: receipt.employeeName,
           vendorName: receipt.vendorName,
@@ -282,7 +316,7 @@ export function ScannerPage() {
           category: receipt.category,
           projectName: receipt.projectName || '',
           receiptDate: receipt.receiptDate,
-          imageUrl,
+          imageUrl: uploadedImageUrl,
           status: receipt.status,
           notes: receipt.notes || '',
           createdAt: receipt.createdAt,
@@ -295,6 +329,8 @@ export function ScannerPage() {
       });
       setImageFile(null);
       setImagePreview(null);
+      setUploadedImageUrl(null);
+      setSelectedReceiptId(null);
       setExtracted(null);
       setConfirmedDuplicateKey('');
       setForm({
@@ -309,6 +345,8 @@ export function ScannerPage() {
       if (receiptSaved) {
         setImageFile(null);
         setImagePreview(null);
+        setUploadedImageUrl(null);
+        setSelectedReceiptId(null);
         setExtracted(null);
         setConfirmedDuplicateKey('');
         setForm({
@@ -329,7 +367,7 @@ export function ScannerPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [form, imageFile, imagePreview, user, navigate, lang, receipts, confirmedDuplicateKey, duplicateKey, projects, refresh]);
+  }, [form, imageFile, imagePreview, uploadedImageUrl, selectedReceiptId, user, navigate, lang, receipts, confirmedDuplicateKey, duplicateKey, projects, refresh]);
 
   return (
     <Card className="w-full max-w-2xl shadow-xs">
@@ -397,6 +435,7 @@ export function ScannerPage() {
                 ? <FileText className="h-8 w-8 shrink-0 text-[#039844]" />
                 : <ImageIcon className="h-8 w-8 shrink-0 text-[#039844]" />}
               <span className="truncate text-sm font-medium">{imageFile.name}</span>
+              {uploading && <span className="shrink-0 text-xs text-slate-500">{t('uploading', lang)}</span>}
             </div>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => setPreviewOpen(true)}>
@@ -409,8 +448,8 @@ export function ScannerPage() {
           </div>
         )}
 
-        {transactionError && (
-          <p role="alert" className="text-sm text-red-600">{transactionError}</p>
+        {(transactionError || projectError) && (
+          <p role="alert" className="text-sm text-red-600">{transactionError || projectError}</p>
         )}
         {message.text && (
           <div className={cn(
@@ -507,14 +546,20 @@ export function ScannerPage() {
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
           />
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={form.paidFromPettyCash}
-            onChange={(event) => setForm({ ...form, paidFromPettyCash: event.target.checked })}
-          />
-          {t('paidFromPettyCash', lang)}
-        </label>
+        <div className="space-y-2">
+          <Label>{t('paymentSource', lang)}</Label>
+          <select
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+            value={form.paidFromPettyCash ? 'petty_cash' : 'company_direct'}
+            onChange={(event) => setForm({
+              ...form,
+              paidFromPettyCash: event.target.value === 'petty_cash',
+            })}
+          >
+            <option value="petty_cash">{t('paidFromPettyCash', lang)}</option>
+            <option value="company_direct">{t('companyDirect', lang)}</option>
+          </select>
+        </div>
 
         {hasDuplicate && confirmedDuplicateKey !== duplicateKey && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/30 dark:bg-amber-900/20 dark:text-amber-300">
@@ -539,7 +584,7 @@ export function ScannerPage() {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={submitting || extracting || !imagePreview}
+            disabled={submitting || extracting || uploading || !uploadedImageUrl || !imagePreview}
             className="w-auto"
           >
             {submitting ? (

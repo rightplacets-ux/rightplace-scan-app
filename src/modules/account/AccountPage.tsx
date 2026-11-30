@@ -3,6 +3,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
 import { t } from '@/services/i18n';
 import { updateSupabaseCredentials } from '@/services/supabaseCredentials';
+import { Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,8 @@ export function AccountPage() {
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [credentialFeedback, setCredentialFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [updatingCredential, setUpdatingCredential] = useState(false);
 
@@ -122,29 +125,53 @@ export function AccountPage() {
           <form onSubmit={updatePassword} className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-700">
             <div className="space-y-2">
               <Label htmlFor="credential-password">{t('newPassword', lang)}</Label>
-              <Input
-                id="credential-password"
-                type="password"
-                minLength={8}
-                autoComplete="new-password"
-                required
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-              />
+              <div className="flex items-center gap-1">
+                <Input
+                  id="credential-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  minLength={8}
+                  autoComplete="new-password"
+                  required
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t(showNewPassword ? 'hidePassword' : 'showPassword', lang)}
+                  title={t(showNewPassword ? 'hidePassword' : 'showPassword', lang)}
+                  onClick={() => setShowNewPassword((visible) => !visible)}
+                >
+                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </Button>
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="credential-password-confirm">
                 {t('confirmPassword', lang)}
               </Label>
-              <Input
-                id="credential-password-confirm"
-                type="password"
-                minLength={8}
-                autoComplete="new-password"
-                required
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-              />
+              <div className="flex items-center gap-1">
+                <Input
+                  id="credential-password-confirm"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  minLength={8}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t(showConfirmPassword ? 'hidePassword' : 'showPassword', lang)}
+                  title={t(showConfirmPassword ? 'hidePassword' : 'showPassword', lang)}
+                  onClick={() => setShowConfirmPassword((visible) => !visible)}
+                >
+                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </Button>
+              </div>
             </div>
             <Button type="submit" size="sm" disabled={updatingCredential}>
               {updatingCredential ? t('loading', lang) : t('updatePassword', lang)}

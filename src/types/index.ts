@@ -15,6 +15,7 @@ export type ReceiptCategory =
   | 'building-materials'
   | 'electrical'
   | 'plumbing'
+  | 'office'
   | 'tools'
   | 'hospitality'
   | 'other';
@@ -50,6 +51,7 @@ export interface Project {
   locationAr?: string;
   status: 'active' | 'completed' | 'on-hold';
   budget?: number;
+  spent?: number;
 }
 
 export interface ProjectFile {
@@ -164,5 +166,6 @@ export interface ReceiptAIExtraction {
   category: ReceiptCategory;
   projectId?: string;
   notes?: string;
+  itemsSummary?: string;
   confidence: number;
 }

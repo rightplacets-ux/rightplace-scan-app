@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { ArrowLeft, Eye, FileText, FolderKanban, Pencil, Upload } from 'lucide-react';
 import { useLanguage } from '@/hooks/useLanguage';
-import { loadEmployees, loadProjectFiles, loadProjects, saveProjectFiles } from '@/services/storage';
+import { loadEmployees, loadProjectFiles, saveProjectFiles } from '@/services/storage';
 import { t } from '@/services/i18n';
 import { formatCurrency, formatDate, generateId, getSupportedFileMimeType, readFileAsDataUrl } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
@@ -14,6 +14,7 @@ import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ProjectFileEditDialog } from '@/components/files/ProjectFileEditDialog';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
 import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { useLiveProjects } from '@/hooks/useLiveProjects';
 import { saveReceiptToCloud } from '@/services/liveTransactions';
 import type { ProjectFile, Receipt } from '@/types';
 
@@ -22,7 +23,7 @@ export function ProjectsPage() {
   const { user, role } = useAuth();
   const config = tenantConfig.getConfig();
   const uploadInput = useRef<HTMLInputElement>(null);
-  const projects = useMemo(() => loadProjects(), []);
+  const { projects, error: projectError } = useLiveProjects();
   const {
     receipts: allReceipts,
     refresh: refreshTransactions,
@@ -50,7 +51,9 @@ export function ProjectsPage() {
         (receipt.projectId === project.id || receipt.projectName === project.name) &&
         receipt.status === 'approved'
     );
-    const spend = approvedReceipts.reduce((total, receipt) => total + receipt.totalAmount, 0);
+    const spend = role === 'ADMIN' && project.spent !== undefined
+      ? project.spent
+      : approvedReceipts.reduce((total, receipt) => total + receipt.totalAmount, 0);
     const budget = project.budget ?? 0;
     return {
       ...project,
@@ -160,8 +163,8 @@ export function ProjectsPage() {
               </Button>
             </div>
           </div>
-          {(error || transactionError) && (
-            <p role="alert" className="text-sm text-red-600">{error || transactionError}</p>
+          {(error || transactionError || projectError) && (
+            <p role="alert" className="text-sm text-red-600">{error || transactionError || projectError}</p>
           )}
 
           <Card>
@@ -225,6 +228,7 @@ export function ProjectsPage() {
             <h1 className="text-2xl font-bold">{t('projects', lang)}</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">{t('spendPerProject', lang)}</p>
           </div>
+          {projectError && <p role="alert" className="text-sm text-red-600">{projectError}</p>}
           {projectSummaries.length ? (
             <div className="grid gap-4 lg:grid-cols-2">
               {projectSummaries.map((project) => (

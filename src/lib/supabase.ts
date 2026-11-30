@@ -61,6 +61,8 @@ interface LiveReceiptRow extends Record<string, unknown> {
 
 interface LivePettyCashRow extends LiveReceiptRow {
   receipt_id: string | null;
+  type: string;
+  description: string | null;
 }
 
 export interface Database {
@@ -76,6 +78,10 @@ export interface Database {
     Functions: {
       sync_current_profile_auth_id: {
         Args: Record<string, never>;
+        Returns: Json;
+      };
+      approve_receipt_with_expense: {
+        Args: { p_receipt_id: string };
         Returns: Json;
       };
     };

@@ -17,6 +17,8 @@ export type TranslationKeys = {
   scanner: string;
   pettyCash: string;
   paidFromPettyCash: string;
+  paymentSource: string;
+  companyDirect: string;
   projects: string;
   reports: string;
   admin: string;
@@ -56,6 +58,7 @@ export type TranslationKeys = {
   uploadImage: string;
   aiExtraction: string;
   extracting: string;
+  uploading: string;
   duplicateDetected: string;
   duplicateWarning: string;
   submitAnyway: string;
@@ -67,6 +70,7 @@ export type TranslationKeys = {
   catBuildingMaterials: string;
   catElectrical: string;
   catPlumbing: string;
+  catOffice: string;
   catTools: string;
   catHospitality: string;
   catOther: string;
@@ -227,6 +231,8 @@ export const enTranslations: TranslationKeys = {
   scanner: 'Receipt Scanner',
   pettyCash: 'Petty Cash',
   paidFromPettyCash: 'Paid from petty cash',
+  paymentSource: 'Payment source',
+  companyDirect: 'Company direct',
   projects: 'Projects',
   reports: 'Reports',
   admin: 'Admin',
@@ -266,6 +272,7 @@ export const enTranslations: TranslationKeys = {
   uploadImage: 'Upload Image',
   aiExtraction: 'AI Extraction',
   extracting: 'Extracting receipt details...',
+  uploading: 'Uploading receipt...',
   duplicateDetected: 'Duplicate Receipt Detected',
   duplicateWarning: 'Duplicate receipt with same date, vendor, and total exists.',
   submitAnyway: 'Submit Anyway',
@@ -277,6 +284,7 @@ export const enTranslations: TranslationKeys = {
   catBuildingMaterials: 'Building Materials',
   catElectrical: 'Electrical',
   catPlumbing: 'Plumbing',
+  catOffice: 'Office',
   catTools: 'Tools',
   catHospitality: 'Hospitality',
   catOther: 'Other',
@@ -437,6 +445,8 @@ export const arTranslations: TranslationKeys = {
   scanner: 'ماسح الفواتير',
   pettyCash: 'الصندوق الصغير',
   paidFromPettyCash: 'تم الدفع من الصندوق الصغير',
+  paymentSource: 'مصدر الدفع',
+  companyDirect: 'مباشرة من الشركة',
   projects: 'المشاريع',
   reports: 'التقارير',
   admin: 'مدير النظام',
@@ -476,6 +486,7 @@ export const arTranslations: TranslationKeys = {
   uploadImage: 'تحميل ملف فاتورة',
   aiExtraction: 'الاستخراج بالذكاء الاصطناعي',
   extracting: 'جاري استخراج تفاصيل الإيصال...',
+  uploading: 'جاري تحميل الإيصال...',
   duplicateDetected: 'تم اكتشاف إيصال مكرر',
   duplicateWarning: 'يوجد إيصال بنفس التاريخ والمورد والمبلغ مسبقاً.',
   submitAnyway: 'الإرسال على أية حال',
@@ -487,6 +498,7 @@ export const arTranslations: TranslationKeys = {
   catBuildingMaterials: 'مواد بناء',
   catElectrical: 'كهرباء',
   catPlumbing: 'سباكة',
+  catOffice: 'مكتبي',
   catTools: 'معدات',
   catHospitality: 'ضيافة',
   catOther: 'أخرى',
@@ -646,6 +658,7 @@ const receiptCategoryKeys: Record<ReceiptCategory, keyof TranslationKeys> = {
   'building-materials': 'catBuildingMaterials',
   electrical: 'catElectrical',
   plumbing: 'catPlumbing',
+  office: 'catOffice',
   tools: 'catTools',
   hospitality: 'catHospitality',
   other: 'catOther',
