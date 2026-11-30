@@ -3,7 +3,6 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import './index.css';
-import { initSeedData } from './data/seed';
 import { AuthProvider } from './hooks/useAuth';
 import { initializeLanguageDocument } from './hooks/useLanguage';
 
@@ -21,9 +20,6 @@ if (document.readyState === 'complete') {
 } else {
   window.addEventListener('load', registerServiceWorker, { once: true });
 }
-
-// Initialize local cache records on first launch; authentication still requires Supabase.
-initSeedData();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

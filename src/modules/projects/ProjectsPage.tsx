@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { ArrowLeft, Eye, FileText, FolderKanban, Pencil, Upload } from 'lucide-react';
 import { useLanguage } from '@/hooks/useLanguage';
-import { loadEmployees, loadProjectFiles, loadProjects, loadReceipts, saveProjectFiles, saveReceipts } from '@/services/storage';
+import { loadEmployees, loadProjectFiles, loadProjects, saveProjectFiles } from '@/services/storage';
 import { t } from '@/services/i18n';
 import { formatCurrency, formatDate, generateId, getSupportedFileMimeType, readFileAsDataUrl } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
@@ -13,6 +13,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ProjectFileEditDialog } from '@/components/files/ProjectFileEditDialog';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
+import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { saveReceiptToCloud } from '@/services/liveTransactions';
 import type { ProjectFile, Receipt } from '@/types';
 
 export function ProjectsPage() {
@@ -21,7 +23,7 @@ export function ProjectsPage() {
   const config = tenantConfig.getConfig();
   const uploadInput = useRef<HTMLInputElement>(null);
   const projects = useMemo(() => loadProjects(), []);
-  const [allReceipts, setAllReceipts] = useState<Receipt[]>(() => loadReceipts());
+  const { receipts: allReceipts, refresh: refreshTransactions } = useLiveTransactions();
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>(() => loadProjectFiles());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ src: string; name: string; mimeType?: string } | null>(null);
@@ -40,7 +42,9 @@ export function ProjectsPage() {
 
   const projectSummaries = projects.map((project) => {
     const approvedReceipts = visibleReceipts.filter(
-      (receipt) => receipt.projectId === project.id && receipt.status === 'approved'
+      (receipt) =>
+        (receipt.projectId === project.id || receipt.projectName === project.name) &&
+        receipt.status === 'approved'
     );
     const spend = approvedReceipts.reduce((total, receipt) => total + receipt.totalAmount, 0);
     const budget = project.budget ?? 0;
@@ -53,7 +57,10 @@ export function ProjectsPage() {
   });
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const linkedReceipts = activeProject
-    ? visibleReceipts.filter((receipt) => receipt.projectId === activeProject.id)
+    ? visibleReceipts.filter(
+        (receipt) =>
+          receipt.projectId === activeProject.id || receipt.projectName === activeProject.name
+      )
     : [];
   const linkedFiles = activeProject
     ? projectFiles.filter((file) => file.projectId === activeProject.id)
@@ -106,12 +113,17 @@ export function ProjectsPage() {
     setEditingFile(null);
   };
 
-  const saveEditedReceipt = (updatedReceipt: Receipt) => {
+  const saveEditedReceipt = async (updatedReceipt: Receipt) => {
     if (!canEditTransactions) return;
-    const updated = allReceipts.map((receipt) => receipt.id === updatedReceipt.id ? updatedReceipt : receipt);
-    saveReceipts(updated);
-    setAllReceipts(updated);
-    setEditingReceipt(null);
+    try {
+      await saveReceiptToCloud(updatedReceipt);
+      await refreshTransactions();
+      setEditingReceipt(null);
+      setError('');
+    } catch (saveError) {
+      console.error('Unable to save edited receipt.', saveError);
+      setError(t('saveFailed', lang));
+    }
   };
 
   const receiptAttachment = (receipt: Receipt) =>

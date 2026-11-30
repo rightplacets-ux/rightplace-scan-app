@@ -12,26 +12,16 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
-import {
-  createPasswordCredential,
-} from '@/services/auth';
-import { isSupabaseConfigured } from '@/lib/supabase';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { updateSupabaseCredentials } from '@/services/supabaseCredentials';
 import {
-  loadAccountChangeRequests,
   loadEmployees,
-  loadReceipts,
-  removePasswordCredential,
-  saveAccountChangeRequests,
   saveEmployees,
-  savePasswordCredential,
-  saveReceipts,
   loadProjects,
 } from '@/services/storage';
 import { formatCurrency, formatDate, generateId } from '@/lib/utils';
 import { receiptCategoryLabel, t } from '@/services/i18n';
 import type {
-  AccountChangeRequest,
   Employee,
   Receipt,
   ReceiptStatus,
@@ -45,6 +35,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
+import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { saveReceiptToCloud } from '@/services/liveTransactions';
 
 type EmployeeDialogMode = 'add' | 'edit' | 'password';
 
@@ -70,17 +62,16 @@ const EMPTY_EMPLOYEE_FORM: EmployeeFormValues = {
 export function AdminPage() {
   const { lang } = useLanguage();
   const { user, refreshUserProfile } = useAuth();
+  const {
+    receipts,
+    refresh: refreshTransactions,
+    error: transactionError,
+  } = useLiveTransactions();
   const [employees, setEmployees] = useState<Employee[]>(() => loadEmployees());
-  const [receipts, setReceipts] = useState<Receipt[]>(() => loadReceipts());
-  const [accountRequests, setAccountRequests] = useState<AccountChangeRequest[]>(
-    () => loadAccountChangeRequests()
-  );
   const [saveError, setSaveError] = useState('');
   const [employeeDialog, setEmployeeDialog] = useState<EmployeeDialogMode | null>(null);
   const [employeeForm, setEmployeeForm] = useState<EmployeeFormValues>(EMPTY_EMPLOYEE_FORM);
   const [employeeError, setEmployeeError] = useState('');
-  const [rejectingRequest, setRejectingRequest] = useState<AccountChangeRequest | null>(null);
-  const [rejectionReason, setRejectionReason] = useState('');
   const [previewingReceipt, setPreviewingReceipt] = useState<Receipt | null>(null);
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
   const [projects] = useState<Project[]>(() => loadProjects());
@@ -89,26 +80,20 @@ export function AdminPage() {
     () => receipts.filter((receipt) => receipt.status === 'pending'),
     [receipts]
   );
-  const pendingAccountRequests = useMemo(
-    () => accountRequests.filter((request) => request.status === 'pending'),
-    [accountRequests]
-  );
   const activeEmployeeCount = employees.filter((employee) => employee.isActive).length;
 
-  const updateReceiptStatus = (receiptId: string, status: ReceiptStatus) => {
-    const updated = receipts.map((receipt) =>
-      receipt.id === receiptId
-        ? {
-            ...receipt,
-            status,
-            updatedAt: new Date().toISOString(),
-            ...(status === 'rejected' ? { rejectionReason: t('rejectedByAdministrator', lang) } : {}),
-          }
-        : receipt
-    );
+  const updateReceiptStatus = async (receiptId: string, status: ReceiptStatus) => {
+    const receipt = receipts.find((item) => item.id === receiptId);
+    if (!receipt) return;
+    const updatedReceipt: Receipt = {
+      ...receipt,
+      status,
+      updatedAt: new Date().toISOString(),
+      ...(status === 'rejected' ? { rejectionReason: t('rejectedByAdministrator', lang) } : {}),
+    };
     try {
-      saveReceipts(updated);
-      setReceipts(updated);
+      await saveReceiptToCloud(updatedReceipt);
+      await refreshTransactions();
       setSaveError('');
     } catch (error) {
       console.error('Unable to update receipt status.', error);
@@ -171,9 +156,35 @@ export function AdminPage() {
         employeeDialog === 'edit' &&
         normalizedEmail !== currentEmployee.email.trim().toLowerCase()
       );
-      const credential = employeeForm.password
-        ? await createPasswordCredential(employeeForm.password)
-        : undefined;
+      if (employeeDialog === 'add') {
+        if (!supabase || !isSupabaseConfigured) {
+          throw new Error('Supabase is not configured; employee accounts cannot be created.');
+        }
+        const { data, error } = await supabase.functions.invoke<{ employee: Employee }>(
+          'admin-create-employee',
+          {
+            body: {
+              name: employeeForm.name.trim(),
+              nameAr: employeeForm.nameAr.trim(),
+              email: normalizedEmail,
+              password: employeeForm.password,
+              role: employeeForm.role,
+              canEditTransactions: employeeForm.role === 'EMPLOYEE' && employeeForm.canEditTransactions,
+            },
+          }
+        );
+        if (error) throw error;
+        if (!data?.employee?.id || !data.employee.userId) {
+          throw new Error('The employee account service returned an invalid response.');
+        }
+        const nextEmployees = [...employees, data.employee];
+        saveEmployees(nextEmployees);
+        setEmployees(nextEmployees);
+        closeEmployeeDialog();
+        setSaveError('');
+        return;
+      }
+
       let authEmail: string | undefined;
       if (currentEmployee && (emailChanged || employeeForm.password)) {
         authEmail = isSupabaseConfigured
@@ -184,8 +195,7 @@ export function AdminPage() {
           : undefined;
       }
 
-      if (employeeDialog === 'password' && currentEmployee && credential) {
-        savePasswordCredential(currentEmployee.id, credential);
+      if (employeeDialog === 'password' && currentEmployee) {
         closeEmployeeDialog();
         setSaveError('');
         return;
@@ -220,7 +230,6 @@ export function AdminPage() {
           )
         : [...employees, updatedEmployee];
 
-      if (credential) savePasswordCredential(updatedEmployee.id, credential);
       saveEmployees(nextEmployees);
       setEmployees(nextEmployees);
       refreshUserProfile(updatedEmployee.id);
@@ -254,24 +263,9 @@ export function AdminPage() {
     }
     if (!window.confirm(t('confirmDeleteEmployee', lang))) return;
     const nextEmployees = employees.filter((item) => item.id !== employee.id);
-    const nextRequests = accountRequests.map((request) =>
-      request.employeeId === employee.id && request.status === 'pending'
-        ? {
-            ...request,
-            status: 'rejected' as const,
-            rejectionReason: t('employeeDeletedRequestReason', lang),
-            passwordCredential: undefined,
-          }
-        : request.employeeId === employee.id
-          ? { ...request, passwordCredential: undefined }
-          : request
-    );
     try {
       saveEmployees(nextEmployees);
-      removePasswordCredential(employee.id);
-      saveAccountChangeRequests(nextRequests);
       setEmployees(nextEmployees);
-      setAccountRequests(nextRequests);
       setSaveError('');
     } catch (error) {
       console.error('Unable to delete employee account.', error);
@@ -279,69 +273,16 @@ export function AdminPage() {
     }
   };
 
-  const decideAccountRequest = (
-    request: AccountChangeRequest,
-    decision: 'approved' | 'rejected',
-    reason?: string
-  ) => {
+  const saveEditedReceipt = async (updatedReceipt: Receipt) => {
     try {
-      if (decision === 'approved') {
-        const employee = employees.find((item) => item.id === request.employeeId);
-        if (!employee) {
-          setSaveError(t('employeeNotFound', lang));
-          return;
-        }
-        if (request.changeType === 'email') {
-          const duplicateEmail = employees.some(
-            (item) =>
-              item.id !== employee.id &&
-              item.email.trim().toLowerCase() === request.newValue.trim().toLowerCase()
-          );
-          if (duplicateEmail) {
-            setSaveError(t('emailAlreadyUsed', lang));
-            return;
-          }
-          const nextEmployees = employees.map((item) =>
-            item.id === employee.id ? { ...item, email: request.newValue } : item
-          );
-          saveEmployees(nextEmployees);
-          setEmployees(nextEmployees);
-          refreshUserProfile(employee.id);
-        } else if (request.passwordCredential) {
-          savePasswordCredential(employee.id, request.passwordCredential);
-        } else {
-          setSaveError(t('invalidPasswordRequest', lang));
-          return;
-        }
-      }
-
-      const nextRequests = accountRequests.map((item) =>
-        item.id === request.id
-          ? { ...item, status: decision, rejectionReason: reason, passwordCredential: undefined }
-          : item
-      );
-      saveAccountChangeRequests(nextRequests);
-      setAccountRequests(nextRequests);
-      setRejectingRequest(null);
-      setRejectionReason('');
+      await saveReceiptToCloud(updatedReceipt);
+      await refreshTransactions();
+      setEditingReceipt(null);
       setSaveError('');
     } catch (error) {
-      console.error('Unable to decide account change request.', error);
+      console.error('Unable to save edited receipt.', error);
       setSaveError(t('saveFailed', lang));
     }
-  };
-
-  const submitRejection = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!rejectingRequest || !rejectionReason.trim()) return;
-    decideAccountRequest(rejectingRequest, 'rejected', rejectionReason.trim());
-  };
-
-  const saveEditedReceipt = (updatedReceipt: Receipt) => {
-    const updated = receipts.map((receipt) => receipt.id === updatedReceipt.id ? updatedReceipt : receipt);
-    saveReceipts(updated);
-    setReceipts(updated);
-    setEditingReceipt(null);
   };
 
   const receiptAttachment = (receipt: Receipt) =>
@@ -388,54 +329,7 @@ export function AdminPage() {
       </div>
 
       {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">{t('accountChangeApproval', lang)}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {pendingAccountRequests.length ? pendingAccountRequests.map((request) => (
-            <div key={request.id} className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 last:border-0 dark:border-slate-700 md:flex-row md:items-center">
-              <div>
-                <p className="font-semibold">
-                  {lang === 'ar' ? request.employeeNameAr || request.employeeName : request.employeeName}
-                </p>
-                <p className="text-sm text-slate-600 dark:text-slate-300">
-                  {t(request.changeType === 'email' ? 'changeEmail' : 'changePassword', lang)}
-                </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  {t('currentValue', lang)}: {request.currentValue} · {t('requestedValue', lang)}: {request.newValue}
-                </p>
-                <p className="text-xs text-slate-400">
-                  {t('requestedAt', lang)}: {formatDate(request.requestedAt, lang)}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  title={t('approve', lang)}
-                  aria-label={t('approve', lang)}
-                  onClick={() => decideAccountRequest(request, 'approved')}
-                >
-                  <Check className="h-4 w-4" /> {t('approve', lang)}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  title={t('reject', lang)}
-                  aria-label={t('reject', lang)}
-                  onClick={() => {
-                    setRejectingRequest(request);
-                    setRejectionReason('');
-                  }}
-                >
-                  <X className="h-4 w-4" /> {t('reject', lang)}
-                </Button>
-              </div>
-            </div>
-          )) : <p className="text-sm text-slate-500 dark:text-slate-400">{t('noPendingAccountRequests', lang)}</p>}
-        </CardContent>
-      </Card>
+      {transactionError && <p role="alert" className="text-sm text-red-600">{transactionError}</p>}
 
       <Card>
         <CardHeader>
@@ -445,6 +339,16 @@ export function AdminPage() {
           {pendingReceipts.length ? pendingReceipts.map((receipt) => (
             <div key={receipt.id} className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 last:border-0 dark:border-slate-700 md:flex-row md:items-center">
               <div>
+                {receipt.imageUrl && !receipt.attachmentMimeType?.includes('pdf') && (
+                  <button
+                    type="button"
+                    className="mb-2 block overflow-hidden rounded-lg border border-slate-200"
+                    onClick={() => setPreviewingReceipt(receipt)}
+                    aria-label={`${t('preview', lang)}: ${receipt.vendorName}`}
+                  >
+                    <img src={receipt.imageUrl} alt={receipt.vendorName} className="h-20 w-28 object-cover" />
+                  </button>
+                )}
                 <p className="font-semibold">
                   {lang === 'ar' ? receipt.vendorNameAr || receipt.vendorName : receipt.vendorName}
                   {' · '}
@@ -687,34 +591,6 @@ export function AdminPage() {
         </div>
       )}
 
-      {rejectingRequest && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4">
-          <Card role="dialog" aria-modal="true" aria-labelledby="reject-request-title" className="w-full max-w-md">
-            <CardHeader>
-              <CardTitle id="reject-request-title" className="text-lg">{t('rejectAccountRequest', lang)}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={submitRejection} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="account-rejection-reason">{t('rejectionReason', lang)}</Label>
-                  <Input
-                    id="account-rejection-reason"
-                    required
-                    value={rejectionReason}
-                    onChange={(event) => setRejectionReason(event.target.value)}
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setRejectingRequest(null)}>
-                    {t('back', lang)}
-                  </Button>
-                  <Button type="submit" size="sm" variant="destructive">{t('reject', lang)}</Button>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
-      )}
     </div>
   );
 }

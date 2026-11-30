@@ -6,7 +6,7 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { canEditTransactionHistory, isAdmin } from '@/services/auth';
 import { t } from '@/services/i18n';
 import { tenantConfig } from '@/services/tenant';
-import { loadEmployees, loadProjects, loadReceipts, loadAllocations, saveAllocations, saveReceipts } from '@/services/storage';
+import { loadEmployees, loadProjects, loadAllocations, saveAllocations } from '@/services/storage';
 import { formatCurrency, formatDate, generateId } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,6 +16,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
 import type { Employee, Receipt, PettyCashAllocation, Project } from '@/types';
+import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import {
+  deleteReceiptFromCloud,
+  saveReceiptToCloud,
+} from '@/services/liveTransactions';
 
 export function PettyCashLedger() {
   const navigate = useNavigate();
@@ -23,9 +28,14 @@ export function PettyCashLedger() {
   const { lang } = useLanguage();
   const admin = isAdmin(role);
   const config = tenantConfig.getConfig();
+  const {
+    receipts,
+    pettyCash,
+    refresh: refreshTransactions,
+    error: transactionError,
+  } = useLiveTransactions();
 
   const [allocations, setAllocations] = useState<PettyCashAllocation[]>(() => loadAllocations());
-  const [receipts, setReceipts] = useState<Receipt[]>(() => loadReceipts());
   const [employees] = useState<Employee[]>(() =>
     loadEmployees().filter((employee) => employee.role === 'EMPLOYEE' && employee.isActive)
   );
@@ -56,6 +66,10 @@ export function PettyCashLedger() {
     () => (canEditHistory ? allocations : allocations.filter((allocation) => allocation.employeeId === myId)),
     [allocations, canEditHistory, myId]
   );
+  const visiblePettyCash = useMemo(
+    () => (canEditHistory ? pettyCash : pettyCash.filter((entry) => entry.employeeId === myId)),
+    [pettyCash, canEditHistory, myId]
+  );
 
   const employeeSummary = useMemo(() => {
     const visibleEmployees = admin ? employees : employees.filter((employee) => employee.id === myId);
@@ -63,12 +77,12 @@ export function PettyCashLedger() {
       const allocated = visibleAllocations
         .filter((allocation) => allocation.employeeId === employee.id)
         .reduce((sum, allocation) => sum + allocation.amount, 0);
-      const approved = visibleReceipts
-        .filter((receipt) => receipt.employeeId === employee.id && receipt.status === 'approved')
-        .reduce((sum, receipt) => sum + receipt.totalAmount, 0);
-      const pending = visibleReceipts
-        .filter((receipt) => receipt.employeeId === employee.id && receipt.status === 'pending')
-        .reduce((sum, receipt) => sum + receipt.totalAmount, 0);
+      const approved = visiblePettyCash
+        .filter((entry) => entry.employeeId === employee.id && entry.status === 'approved')
+        .reduce((sum, entry) => sum + entry.amount, 0);
+      const pending = visiblePettyCash
+        .filter((entry) => entry.employeeId === employee.id && entry.status === 'pending')
+        .reduce((sum, entry) => sum + entry.amount, 0);
       return {
         id: employee.id,
         name: lang === 'ar' ? employee.nameAr : employee.name,
@@ -78,7 +92,7 @@ export function PettyCashLedger() {
         netRemaining: allocated - approved,
       };
     });
-  }, [visibleAllocations, visibleReceipts, admin, employees, myId, lang]);
+  }, [visibleAllocations, visiblePettyCash, admin, employees, myId, lang]);
 
   const handleAllocate = useCallback((event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -165,21 +179,25 @@ export function PettyCashLedger() {
     }
   };
 
-  const saveReceiptEdit = (updatedReceipt: Receipt) => {
+  const saveReceiptEdit = async (updatedReceipt: Receipt) => {
     if (!canEditHistory) return;
-    const updated = receipts.map((receipt) => receipt.id === updatedReceipt.id ? updatedReceipt : receipt);
-    saveReceipts(updated);
-    setReceipts(updated);
-    setEditingReceipt(null);
+    try {
+      await saveReceiptToCloud(updatedReceipt);
+      await refreshTransactions();
+      setEditingReceipt(null);
+      setError('');
+    } catch (saveError) {
+      console.error('Unable to update receipt.', saveError);
+      setError(t('saveFailed', lang));
+    }
   };
 
-  const deleteReceipt = (receipt: Receipt) => {
+  const deleteReceipt = async (receipt: Receipt) => {
     if (!canEditHistory) return;
     if (!window.confirm(t('confirmDeleteTransaction', lang))) return;
-    const updated = receipts.filter((item) => item.id !== receipt.id);
     try {
-      saveReceipts(updated);
-      setReceipts(updated);
+      await deleteReceiptFromCloud(receipt.id);
+      await refreshTransactions();
       setError('');
     } catch (deleteError) {
       console.error('Unable to delete receipt transaction.', deleteError);
@@ -223,7 +241,9 @@ export function PettyCashLedger() {
           </Button>
         )}
       </div>
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {(error || transactionError) && (
+        <p role="alert" className="text-sm text-red-600">{error || transactionError}</p>
+      )}
 
       {admin && (
         <Card>
@@ -345,10 +365,21 @@ export function PettyCashLedger() {
           <CardTitle className="text-lg">{t('transactionHistory', lang)}</CardTitle>
         </CardHeader>
         <CardContent>
-          {visibleAllocations.length === 0 && visibleReceipts.length === 0 ? (
+          {visibleAllocations.length === 0 && visibleReceipts.length === 0 && visiblePettyCash.length === 0 ? (
             <p className="text-sm text-slate-500 dark:text-slate-400">{t('noData', lang)}</p>
           ) : (
             <div className="space-y-3">
+              {visiblePettyCash.map((entry) => (
+                  <div key={`cash-${entry.id}`} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0 dark:border-slate-700">
+                    <div>
+                      <p className="font-medium">{entry.vendorName}</p>
+                      <p className="text-sm text-slate-500 dark:text-slate-400">
+                        {formatDate(entry.receiptDate, lang)} · {entry.employeeName} · {t('pettyCash', lang)}
+                      </p>
+                    </div>
+                    <span className="font-medium">{formatCurrency(entry.amount, entry.currency, lang)}</span>
+                  </div>
+                ))}
               {visibleAllocations.map((allocation) => {
                 const employee = employees.find((entry) => entry.id === allocation.employeeId);
                 return (

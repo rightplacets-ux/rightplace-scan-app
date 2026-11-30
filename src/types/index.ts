@@ -76,29 +76,6 @@ export interface Employee {
   canEditTransactions?: boolean;
 }
 
-export interface PasswordCredential {
-  salt: string;
-  hash: string;
-  iterations: number;
-}
-
-export type AccountChangeType = 'email' | 'password';
-export type AccountChangeStatus = 'pending' | 'approved' | 'rejected';
-
-export interface AccountChangeRequest {
-  id: string;
-  employeeId: string;
-  employeeName: string;
-  employeeNameAr?: string;
-  changeType: AccountChangeType;
-  currentValue: string;
-  newValue: string;
-  passwordCredential?: PasswordCredential;
-  requestedAt: string;
-  status: AccountChangeStatus;
-  rejectionReason?: string;
-}
-
 export interface PettyCashAllocation {
   id: string;
   employeeId: string;
@@ -149,7 +126,6 @@ export interface Receipt {
   createdAt: string;
   updatedAt: string;
   isDuplicate: boolean;
-  offlinePending: boolean;
 }
 
 export interface FilterState {

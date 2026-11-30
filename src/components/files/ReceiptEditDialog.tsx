@@ -17,12 +17,15 @@ interface ReceiptEditDialogProps {
 
 export function ReceiptEditDialog({ receipt, projects, onClose, onSave }: ReceiptEditDialogProps) {
   const { lang } = useLanguage();
+  const existingProject = projects.find(
+    (project) => project.id === receipt.projectId || project.name === receipt.projectName
+  );
   const [vendorName, setVendorName] = useState(receipt.vendorName);
   const [receiptDate, setReceiptDate] = useState(receipt.receiptDate);
   const [subtotal, setSubtotal] = useState(String(receipt.subtotalAmount));
   const [vat, setVat] = useState(String(receipt.vatAmount));
   const [total, setTotal] = useState(String(receipt.totalAmount));
-  const [projectId, setProjectId] = useState(receipt.projectId ?? '');
+  const [projectId, setProjectId] = useState(existingProject?.id ?? '');
   const [notes, setNotes] = useState(receipt.notes ?? '');
   const [replacement, setReplacement] = useState<File | null>(null);
   const [error, setError] = useState('');
@@ -65,8 +68,8 @@ export function ReceiptEditDialog({ receipt, projects, onClose, onSave }: Receip
         vatAmount: parsedVat,
         totalAmount: parsedTotal,
         projectId: projectId || undefined,
-        projectName: selectedProject?.name,
-        projectNameAr: selectedProject?.nameAr,
+        projectName: selectedProject?.name ?? receipt.projectName,
+        projectNameAr: selectedProject?.nameAr ?? receipt.projectNameAr,
         notes: notes.trim() || undefined,
         ...(replacement && replacementData && replacementMimeType
           ? {

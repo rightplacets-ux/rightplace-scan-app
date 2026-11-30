@@ -16,6 +16,7 @@ export type TranslationKeys = {
   dashboard: string;
   scanner: string;
   pettyCash: string;
+  paidFromPettyCash: string;
   projects: string;
   reports: string;
   admin: string;
@@ -94,6 +95,10 @@ export type TranslationKeys = {
   darkMode: string;
   lightMode: string;
   account: string;
+  accountCredentialsSecurity: string;
+  confirmPassword: string;
+  updateEmail: string;
+  updatePassword: string;
   requestAccountChange: string;
   changeType: string;
   changeEmail: string;
@@ -221,6 +226,7 @@ export const enTranslations: TranslationKeys = {
   dashboard: 'Dashboard',
   scanner: 'Receipt Scanner',
   pettyCash: 'Petty Cash',
+  paidFromPettyCash: 'Paid from petty cash',
   projects: 'Projects',
   reports: 'Reports',
   admin: 'Admin',
@@ -299,6 +305,10 @@ export const enTranslations: TranslationKeys = {
   darkMode: 'Dark Mode',
   lightMode: 'Light Mode',
   account: 'Account',
+  accountCredentialsSecurity: 'Account Credentials & Security',
+  confirmPassword: 'Confirm password',
+  updateEmail: 'Update email',
+  updatePassword: 'Update password',
   requestAccountChange: 'Request an account change',
   changeType: 'Change type',
   changeEmail: 'Email address',
@@ -426,6 +436,7 @@ export const arTranslations: TranslationKeys = {
   dashboard: 'لوحة القيادة',
   scanner: 'ماسح الفواتير',
   pettyCash: 'الصندوق الصغير',
+  paidFromPettyCash: 'تم الدفع من الصندوق الصغير',
   projects: 'المشاريع',
   reports: 'التقارير',
   admin: 'مدير النظام',
@@ -504,6 +515,10 @@ export const arTranslations: TranslationKeys = {
   darkMode: 'الوضع الليلي',
   lightMode: 'الوضع النهاري',
   account: 'الحساب',
+  accountCredentialsSecurity: 'بيانات الحساب والأمان',
+  confirmPassword: 'تأكيد كلمة المرور',
+  updateEmail: 'تحديث البريد',
+  updatePassword: 'تحديث كلمة المرور',
   requestAccountChange: 'طلب تغيير بيانات الحساب',
   changeType: 'نوع التغيير',
   changeEmail: 'عنوان البريد الإلكتروني',

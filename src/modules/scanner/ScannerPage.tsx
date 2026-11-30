@@ -3,14 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { Camera, Upload, Send, AlertCircle, AlertTriangle, Image as ImageIcon, Eye, FileText } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
-import { useOffline } from '@/hooks/useOffline';
 import { receiptCategoryLabel, t } from '@/services/i18n';
-import { extractFromImage, compressImage } from '@/services/aiScanner';
-import { addOfflineReceipt, loadProjects, loadReceipts, markSynced } from '@/services/storage';
-import { isGoogleSheetsConfigured, syncToGoogleWorkspace } from '@/services/cloudSync';
-import { isDuplicateReceipt, generateId, getSupportedFileMimeType, readFileAsDataUrl } from '@/lib/utils';
+import { loadProjects } from '@/services/storage';
+import { isDuplicateReceipt, generateId, getSupportedFileMimeType } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
 import type { Receipt, ReceiptAIExtraction, ReceiptCategory } from '@/types';
+import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import {
+  savePettyCashToCloud,
+  saveReceiptToCloud,
+  uploadReceiptFile,
+} from '@/services/liveTransactions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -41,7 +44,7 @@ export function ScannerPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { lang } = useLanguage();
-  const { isOffline, isOnline } = useOffline();
+  const { receipts, refresh } = useLiveTransactions();
   const config = tenantConfig.getConfig();
   const videoRef = useRef<HTMLVideoElement>(null);
   const extractionRunRef = useRef(0);
@@ -50,7 +53,6 @@ export function ScannerPage() {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [compressedBase64, setCompressedBase64] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extracted, setExtracted] = useState<ReceiptAIExtraction | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -71,9 +73,9 @@ export function ScannerPage() {
     category: 'other' as ReceiptCategory,
     projectId: '',
     notes: '',
+    paidFromPettyCash: false,
   });
 
-  const receipts = loadReceipts();
   const projects = useMemo(() => loadProjects(), []);
   const duplicateKey = `${form.receiptDate}|${form.vendorName.trim().toLowerCase()}|${form.totalAmount}`;
   const hasDuplicate = Boolean(
@@ -87,14 +89,12 @@ export function ScannerPage() {
   );
 
   const handleExtract = useCallback(async (file: File | null = imageFile) => {
-    if (!file || !getSupportedFileMimeType(file)?.startsWith('image/')) return;
+    if (!file || !getSupportedFileMimeType(file)) return;
     const extractionRun = ++extractionRunRef.current;
     setExtracting(true);
     try {
-      const compressed = await compressImage(file);
-      if (extractionRun !== extractionRunRef.current) return;
-      setCompressedBase64(compressed);
-      const data = await extractFromImage(compressed);
+      const { extractFromImage } = await import('@/services/aiScanner');
+      const data = await extractFromImage(file);
       if (extractionRun !== extractionRunRef.current) return;
       setExtracted(data);
       setForm((prev) => ({
@@ -140,12 +140,7 @@ export function ScannerPage() {
     setImagePreview(previewUrl);
     setExtracted(null);
     setConfirmedDuplicateKey('');
-    setCompressedBase64(null);
-    if (mimeType.startsWith('image/')) void handleExtract(file);
-    else {
-      extractionRunRef.current += 1;
-      setExtracting(false);
-    }
+    void handleExtract(file);
   }, [lang, handleExtract]);
 
   const handleImageChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,6 +208,10 @@ export function ScannerPage() {
       setMessage({ text: t('receiptImageRequired', lang), type: 'error' });
       return;
     }
+    if (!navigator.onLine) {
+      setMessage({ text: t('receiptSaveFailed', lang), type: 'error' });
+      return;
+    }
     const total = Number(form.totalAmount || '0');
     const duplicateCandidate = isDuplicateReceipt(receipts, {
       receiptDate: form.receiptDate,
@@ -232,21 +231,17 @@ export function ScannerPage() {
       return;
     }
     setSubmitting(true);
+    let receiptSaved = false;
     try {
       const attachmentMimeType = getSupportedFileMimeType(imageFile);
       if (!attachmentMimeType) throw new Error('Unsupported receipt attachment type.');
-      const isImage = attachmentMimeType.startsWith('image/');
-      const storedMimeType = isImage ? 'image/jpeg' : attachmentMimeType;
-      const storedFileName = isImage
-        ? imageFile.name.replace(/\.[^.]+$/, '.jpg')
-        : imageFile.name;
-      const fileDataUrl = isImage
-        ? compressedBase64 ?? await compressImage(imageFile)
-        : await readFileAsDataUrl(imageFile);
-      if (isImage) setCompressedBase64(fileDataUrl);
+      const storedMimeType = attachmentMimeType;
+      const storedFileName = imageFile.name;
       const project = projects.find((item) => item.id === form.projectId);
+      const receiptId = generateId();
+      const imageUrl = await uploadReceiptFile(imageFile, user.id, receiptId);
       const receipt: Receipt = {
-        id: generateId(),
+        id: receiptId,
         employeeId: user.id,
         employeeName: user!.name,
         employeeNameAr: user!.nameAr,
@@ -264,58 +259,77 @@ export function ScannerPage() {
         currency: config.currency,
         status: 'pending',
         notes: form.notes || undefined,
-        imageUrl: fileDataUrl,
-        imageBase64: isImage ? fileDataUrl : undefined,
+        imageUrl,
         attachmentName: storedFileName,
         attachmentMimeType: storedMimeType,
-        attachmentDataUrl: fileDataUrl,
+        attachmentDataUrl: imageUrl,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isDuplicate: duplicateCandidate,
-        offlinePending: !isOnline || (isImage && isGoogleSheetsConfigured),
       };
-      addOfflineReceipt(receipt);
-      let syncFailed = false;
-      if (isOnline && isGoogleSheetsConfigured && isImage) {
-        try {
-          await syncToGoogleWorkspace(receipt, fileDataUrl);
-          markSynced(receipt.id);
-        } catch (syncError) {
-          console.error('Receipt saved locally but cloud sync failed.', syncError);
-          syncFailed = true;
-        }
+      await saveReceiptToCloud(receipt);
+      receiptSaved = true;
+      if (form.paidFromPettyCash) {
+        await savePettyCashToCloud({
+          id: generateId(),
+          receiptId: receipt.id,
+          employeeId: receipt.employeeId,
+          employeeName: receipt.employeeName,
+          vendorName: receipt.vendorName,
+          amount: receipt.totalAmount,
+          vatAmount: receipt.vatAmount,
+          currency: receipt.currency,
+          category: receipt.category,
+          projectName: receipt.projectName || '',
+          receiptDate: receipt.receiptDate,
+          imageUrl,
+          status: receipt.status,
+          notes: receipt.notes || '',
+          createdAt: receipt.createdAt,
+        });
       }
+      await refresh();
       setMessage({
-        text: syncFailed
-          ? t('receiptSavedLocallySyncFailed', lang)
-          : !isOnline
-            ? t('receiptQueuedForSync', lang)
-            : isImage
-              ? isGoogleSheetsConfigured
-                ? t('receiptSubmittedSuccessfully', lang)
-                : t('receiptSavedCloudUnconfigured', lang)
-              : t('receiptSavedLocally', lang),
-        type: syncFailed || !isOnline || !isGoogleSheetsConfigured || !isImage ? 'warning' : 'success',
+        text: t('receiptSubmittedSuccessfully', lang),
+        type: 'success',
       });
       setImageFile(null);
       setImagePreview(null);
-      setCompressedBase64(null);
       setExtracted(null);
       setConfirmedDuplicateKey('');
       setForm({
         vendorName: '', vendorNameAr: '', vendorTrn: '',
         receiptDate: new Date().toISOString().slice(0, 10),
         subtotalAmount: '', vatAmount: '', totalAmount: '',
-        category: 'other', projectId: '', notes: '',
+        category: 'other', projectId: '', notes: '', paidFromPettyCash: false,
       });
       setTimeout(() => navigate('/reports'), 800);
     } catch (submissionError) {
       console.error('Unable to submit receipt.', submissionError);
-      setMessage({ text: t('receiptSaveFailed', lang), type: 'error' });
+      if (receiptSaved) {
+        setImageFile(null);
+        setImagePreview(null);
+        setExtracted(null);
+        setConfirmedDuplicateKey('');
+        setForm({
+          vendorName: '', vendorNameAr: '', vendorTrn: '',
+          receiptDate: new Date().toISOString().slice(0, 10),
+          subtotalAmount: '', vatAmount: '', totalAmount: '',
+          category: 'other', projectId: '', notes: '', paidFromPettyCash: false,
+        });
+        setMessage({
+          text: lang === 'ar'
+            ? 'تم حفظ الإيصال، لكن تعذرت إضافة مصروف الصندوق الصغير. يرجى إبلاغ المسؤول.'
+            : 'Receipt saved, but the petty-cash entry failed. Please notify an administrator.',
+          type: 'error',
+        });
+      } else {
+        setMessage({ text: t('receiptSaveFailed', lang), type: 'error' });
+      }
     } finally {
       setSubmitting(false);
     }
-  }, [form, imageFile, imagePreview, user, isOnline, compressedBase64, navigate, lang, receipts, confirmedDuplicateKey, duplicateKey, projects]);
+  }, [form, imageFile, imagePreview, user, navigate, lang, receipts, confirmedDuplicateKey, duplicateKey, projects, refresh]);
 
   return (
     <Card className="w-full max-w-2xl shadow-xs">
@@ -388,11 +402,9 @@ export function ScannerPage() {
               <Button type="button" size="sm" variant="outline" onClick={() => setPreviewOpen(true)}>
                 <Eye className="h-4 w-4" /> {t('preview', lang)}
               </Button>
-              {getSupportedFileMimeType(imageFile)?.startsWith('image/') && (
-                <Button type="button" variant="outline" size="sm" onClick={() => void handleExtract()} disabled={extracting}>
-                  <ImageIcon className="h-4 w-4" /> {t('aiExtraction', lang)}
-                </Button>
-              )}
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleExtract()} disabled={extracting}>
+                <ImageIcon className="h-4 w-4" /> {t('aiExtraction', lang)}
+              </Button>
             </div>
           </div>
         )}
@@ -410,13 +422,6 @@ export function ScannerPage() {
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {t('extractionConfidence', lang)}: {Math.round(extracted.confidence * 100)}%
           </p>
-        )}
-
-        {!isOnline && (
-          <div className="rounded-xl p-3 text-sm flex items-center gap-2 bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400">
-            <AlertCircle className="w-4 h-4" />
-            <span>{t('offline', lang)} — {t('pendingSync', lang)}</span>
-          </div>
         )}
 
         <Separator />
@@ -499,6 +504,14 @@ export function ScannerPage() {
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
           />
         </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={form.paidFromPettyCash}
+            onChange={(event) => setForm({ ...form, paidFromPettyCash: event.target.checked })}
+          />
+          {t('paidFromPettyCash', lang)}
+        </label>
 
         {hasDuplicate && confirmedDuplicateKey !== duplicateKey && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/30 dark:bg-amber-900/20 dark:text-amber-300">
@@ -519,9 +532,7 @@ export function ScannerPage() {
       </CardContent>
       <CardFooter className="flex items-center justify-between border-t">
         <div className="flex justify-between items-center">
-          <Badge variant={isOffline ? 'warning' : 'success'} className="text-[11px]">
-            {isOffline ? t('pendingSync', lang) : t('online', lang)}
-          </Badge>
+          <Badge variant="success" className="text-[11px]">{t('online', lang)}</Badge>
           <Button
             type="button"
             onClick={handleSubmit}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, Eye, FileSpreadsheet, Pencil } from 'lucide-react';
 import { useLanguage } from '@/hooks/useLanguage';
-import { loadEmployees, loadProjects, loadReceipts, saveReceipts } from '@/services/storage';
+import { loadEmployees, loadProjects } from '@/services/storage';
 import { exportReceiptsToCSV, exportReceiptsToXLSX } from '@/services/cloudSync';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { tenantConfig } from '@/services/tenant';
@@ -13,14 +13,21 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FilePreviewModal } from '@/components/files/FilePreviewModal';
 import { ReceiptEditDialog } from '@/components/files/ReceiptEditDialog';
+import { useLiveTransactions } from '@/hooks/useLiveTransactions';
+import { saveReceiptToCloud } from '@/services/liveTransactions';
 
 export function ReportsPage() {
   const { lang } = useLanguage();
   const { user, role } = useAuth();
+  const {
+    receipts: allReceipts,
+    refresh: refreshTransactions,
+    error: transactionError,
+  } = useLiveTransactions();
   const config = tenantConfig.getConfig();
-  const [allReceipts, setAllReceipts] = useState<Receipt[]>(() => loadReceipts());
   const [previewingReceipt, setPreviewingReceipt] = useState<Receipt | null>(null);
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
+  const [saveError, setSaveError] = useState('');
   const receipts = useMemo(
     () => isAdmin(role) ? allReceipts : allReceipts.filter((receipt) => receipt.employeeId === user?.id),
     [allReceipts, role, user?.id]
@@ -52,12 +59,17 @@ export function ReportsPage() {
 
   const exportCsv = () => exportReceiptsToCSV(receipts, {}, lang);
   const exportSpreadsheet = () => exportReceiptsToXLSX(receipts, lang);
-  const updateReceipt = (updatedReceipt: Receipt) => {
+  const updateReceipt = async (updatedReceipt: Receipt) => {
     if (!canEditTransactions) return;
-    const updated = allReceipts.map((receipt) => receipt.id === updatedReceipt.id ? updatedReceipt : receipt);
-    saveReceipts(updated);
-    setAllReceipts(updated);
-    setEditingReceipt(null);
+    try {
+      await saveReceiptToCloud(updatedReceipt);
+      await refreshTransactions();
+      setEditingReceipt(null);
+      setSaveError('');
+    } catch (error) {
+      console.error('Unable to save edited receipt.', error);
+      setSaveError(t('saveFailed', lang));
+    }
   };
   const attachment = (receipt: Receipt) => receipt.attachmentDataUrl || receipt.imageUrl || receipt.imageBase64 || null;
 
@@ -68,6 +80,9 @@ export function ReportsPage() {
           <h1 className="text-2xl font-bold">{t('reports', lang)}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">{t('kpiTitle', lang)}</p>
         </div>
+        {(transactionError || saveError) && (
+          <p role="alert" className="text-sm text-red-600">{saveError || transactionError}</p>
+        )}
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={exportCsv}>
             <Download className="h-4 w-4" /> CSV
@@ -113,6 +128,16 @@ export function ReportsPage() {
           {receipts.length ? receipts.map((receipt) => (
             <div key={receipt.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0 dark:border-slate-700">
               <div>
+                {receipt.imageUrl && !receipt.attachmentMimeType?.includes('pdf') && (
+                  <button
+                    type="button"
+                    className="mb-2 block overflow-hidden rounded-lg border border-slate-200"
+                    onClick={() => setPreviewingReceipt(receipt)}
+                    aria-label={`${t('preview', lang)}: ${receipt.vendorName}`}
+                  >
+                    <img src={receipt.imageUrl} alt={receipt.vendorName} className="h-16 w-24 object-cover" />
+                  </button>
+                )}
                 <p className="font-medium">{lang === 'ar' ? receipt.vendorNameAr || receipt.vendorName : receipt.vendorName}</p>
                 <p className="text-sm text-slate-500">{formatCurrency(receipt.totalAmount, receipt.currency, lang)} · {formatDate(receipt.receiptDate, lang)}</p>
               </div>

@@ -1,86 +1,85 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
-import { createPasswordCredential } from '@/services/auth';
-import { loadAccountChangeRequests, loadEmployees, saveAccountChangeRequests } from '@/services/storage';
-import { formatDate, generateId } from '@/lib/utils';
 import { t } from '@/services/i18n';
-import type { AccountChangeRequest, AccountChangeType } from '@/types';
-import { Badge } from '@/components/ui/badge';
+import { updateSupabaseCredentials } from '@/services/supabaseCredentials';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 export function AccountPage() {
-  const { user, role } = useAuth();
+  const { user } = useAuth();
   const { lang } = useLanguage();
-  const [changeType, setChangeType] = useState<AccountChangeType>('email');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [requests, setRequests] = useState<AccountChangeRequest[]>(() => loadAccountChangeRequests());
-  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [credentialFeedback, setCredentialFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  const [updatingCredential, setUpdatingCredential] = useState(false);
 
-  const myRequests = useMemo(
-    () => requests.filter((request) => request.employeeId === user?.id),
-    [requests, user?.id]
-  );
-  const hasPendingRequest = myRequests.some(
-    (request) => request.changeType === changeType && request.status === 'pending'
-  );
-
-  const submitRequest = async (event: FormEvent<HTMLFormElement>) => {
+  const updateEmail = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user || role !== 'EMPLOYEE') return;
-
+    if (!user) return;
+    const email = newEmail.trim().toLowerCase();
+    if (!email || email === user.email.trim().toLowerCase()) {
+      setCredentialFeedback({
+        text: lang === 'ar' ? 'أدخل بريدًا إلكترونيًا جديدًا.' : 'Enter a different email address.',
+        error: true,
+      });
+      return;
+    }
+    setUpdatingCredential(true);
     try {
-      const requestBase = {
-        id: generateId(),
-        employeeId: user.id,
-        employeeName: user.name,
-        employeeNameAr: user.nameAr,
-        changeType,
-        currentValue: changeType === 'email' ? user.email : '********',
-        newValue: changeType === 'email' ? newEmail.trim().toLowerCase() : '********',
-        requestedAt: new Date().toISOString(),
-        status: 'pending' as const,
-      };
-
-      let request: AccountChangeRequest = requestBase;
-      if (changeType === 'email') {
-        const normalizedEmail = newEmail.trim().toLowerCase();
-        if (normalizedEmail === user.email.trim().toLowerCase()) {
-          setFeedback({ text: t('emailUnchanged', lang), error: true });
-          return;
-        }
-        const duplicate = loadEmployees().some(
-          (employee) =>
-            employee.id !== user.id &&
-            employee.email.trim().toLowerCase() === normalizedEmail
-        );
-        if (duplicate) {
-          setFeedback({ text: t('emailAlreadyUsed', lang), error: true });
-          return;
-        }
-        request = { ...requestBase, newValue: normalizedEmail };
-      } else {
-        if (newPassword.length < 8) {
-          setFeedback({ text: t('passwordTooShort', lang), error: true });
-          return;
-        }
-        const passwordCredential = await createPasswordCredential(newPassword);
-        request = { ...requestBase, passwordCredential };
-      }
-
-      const next = [request, ...requests];
-      saveAccountChangeRequests(next);
-      setRequests(next);
+      await updateSupabaseCredentials(user.id, { email });
       setNewEmail('');
-      setNewPassword('');
-      setFeedback({ text: t('requestSubmitted', lang), error: false });
+      setCredentialFeedback({
+        text: lang === 'ar'
+          ? 'تم إرسال طلب تغيير البريد. أكّد العنوان الجديد من رسالة التأكيد.'
+          : 'Email change requested. Confirm the new address using the verification email.',
+        error: false,
+      });
     } catch (error) {
-      console.error('Unable to submit account change request.', error);
-      setFeedback({ text: t('requestSubmitFailed', lang), error: true });
+      console.error('Unable to update account email.', error);
+      setCredentialFeedback({
+        text: error instanceof Error ? error.message : t('saveFailed', lang),
+        error: true,
+      });
+    } finally {
+      setUpdatingCredential(false);
+    }
+  };
+
+  const updatePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!user) return;
+    if (newPassword.length < 8) {
+      setCredentialFeedback({ text: t('passwordTooShort', lang), error: true });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setCredentialFeedback({
+        text: lang === 'ar' ? 'كلمتا المرور غير متطابقتين.' : 'The passwords do not match.',
+        error: true,
+      });
+      return;
+    }
+    setUpdatingCredential(true);
+    try {
+      await updateSupabaseCredentials(user.id, { password: newPassword });
+      setNewPassword('');
+      setConfirmPassword('');
+      setCredentialFeedback({
+        text: lang === 'ar' ? 'تم تحديث كلمة المرور.' : 'Password updated successfully.',
+        error: false,
+      });
+    } catch (error) {
+      console.error('Unable to update account password.', error);
+      setCredentialFeedback({
+        text: error instanceof Error ? error.message : t('saveFailed', lang),
+        error: true,
+      });
+    } finally {
+      setUpdatingCredential(false);
     }
   };
 
@@ -93,102 +92,75 @@ export function AccountPage() {
         </p>
       </div>
 
-      {role === 'EMPLOYEE' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">{t('requestAccountChange', lang)}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={submitRequest} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="account-change-type">{t('changeType', lang)}</Label>
-                <select
-                  id="account-change-type"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white"
-                  value={changeType}
-                  onChange={(event) => {
-                    setChangeType(event.target.value as AccountChangeType);
-                    setFeedback(null);
-                  }}
-                >
-                  <option value="email">{t('changeEmail', lang)}</option>
-                  <option value="password">{t('changePassword', lang)}</option>
-                </select>
-              </div>
-
-              {changeType === 'email' ? (
-                <div className="space-y-2">
-                  <Label htmlFor="new-account-email">{t('newEmail', lang)}</Label>
-                  <Input
-                    id="new-account-email"
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={(event) => setNewEmail(event.target.value)}
-                  />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="new-account-password">{t('newPassword', lang)}</Label>
-                  <Input
-                    id="new-account-password"
-                    type="password"
-                    minLength={8}
-                    autoComplete="new-password"
-                    required
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                  />
-                </div>
-              )}
-
-              {feedback && (
-                <p role={feedback.error ? 'alert' : 'status'} className={`text-sm ${feedback.error ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                  {feedback.text}
-                </p>
-              )}
-              {hasPendingRequest && (
-                <p className="text-sm text-amber-700 dark:text-amber-400">
-                  {t('requestAlreadyPending', lang)}
-                </p>
-              )}
-              <Button type="submit" size="sm" disabled={hasPendingRequest}>
-                {t('submitRequest', lang)}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="p-5 text-sm text-slate-600 dark:text-slate-300">
-            {t('employeeRequestsOnly', lang)}
-          </CardContent>
-        </Card>
-      )}
-
       <Card>
-        <CardHeader><CardTitle className="text-lg">{t('myAccountRequests', lang)}</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          {myRequests.length ? myRequests.map((request) => (
-            <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0 dark:border-slate-700">
-              <div>
-                <p className="font-medium">
-                  {t(request.changeType === 'email' ? 'changeEmail' : 'changePassword', lang)}
-                </p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  {formatDate(request.requestedAt, lang)} · {request.currentValue} → {request.newValue}
-                </p>
-                {request.rejectionReason && (
-                  <p className="mt-1 text-sm text-red-600">
-                    {t('rejectionReason', lang)}: {request.rejectionReason}
-                  </p>
-                )}
-              </div>
-              <Badge variant={request.status}>{t(request.status, lang)}</Badge>
+        <CardHeader>
+          <CardTitle className="text-lg">
+            {t('accountCredentialsSecurity', lang)}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <form onSubmit={updateEmail} className="space-y-3">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {t('email', lang)}: {user?.email}
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="credential-email">{t('newEmail', lang)}</Label>
+              <Input
+                id="credential-email"
+                type="email"
+                autoComplete="email"
+                required
+                value={newEmail}
+                onChange={(event) => setNewEmail(event.target.value)}
+              />
             </div>
-          )) : <p className="text-sm text-slate-500 dark:text-slate-400">{t('noAccountRequests', lang)}</p>}
+            <Button type="submit" size="sm" disabled={updatingCredential}>
+              {updatingCredential ? t('loading', lang) : t('updateEmail', lang)}
+            </Button>
+          </form>
+
+          <form onSubmit={updatePassword} className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-700">
+            <div className="space-y-2">
+              <Label htmlFor="credential-password">{t('newPassword', lang)}</Label>
+              <Input
+                id="credential-password"
+                type="password"
+                minLength={8}
+                autoComplete="new-password"
+                required
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="credential-password-confirm">
+                {t('confirmPassword', lang)}
+              </Label>
+              <Input
+                id="credential-password-confirm"
+                type="password"
+                minLength={8}
+                autoComplete="new-password"
+                required
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+            </div>
+            <Button type="submit" size="sm" disabled={updatingCredential}>
+              {updatingCredential ? t('loading', lang) : t('updatePassword', lang)}
+            </Button>
+          </form>
+          {credentialFeedback && (
+            <p
+              role={credentialFeedback.error ? 'alert' : 'status'}
+              className={`text-sm ${credentialFeedback.error ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}`}
+            >
+              {credentialFeedback.text}
+            </p>
+          )}
         </CardContent>
       </Card>
+
     </div>
   );
 }

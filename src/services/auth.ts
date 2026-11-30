@@ -3,12 +3,10 @@
  * Authentication is handled exclusively by Supabase Auth.
  */
 
-import type { Employee, PasswordCredential, User, Role } from '@/types';
+import type { Employee, User, Role } from '@/types';
 import { loadEmployees, replaceEmployeesFromCloud } from '@/services/storage';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { restoreCloudData, syncLocalCacheToCloud } from '@/services/supabaseSync';
-
-const PASSWORD_ITERATIONS = 120_000;
 
 export function findUserById(id: string): User | undefined {
   const employee = loadEmployees().find((candidate) => candidate.id === id && candidate.isActive);
@@ -24,53 +22,6 @@ function userFromEmployee(employee: Employee): User {
     nameAr: employee.nameAr,
     role: employee.role,
   };
-}
-
-export async function createPasswordCredential(password: string): Promise<PasswordCredential> {
-  if (password.length < 8) {
-    throw new Error('Password must contain at least 8 characters.');
-  }
-  if (!globalThis.crypto?.subtle) {
-    throw new Error('Secure password hashing is unavailable in this browser.');
-  }
-  const salt = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(salt);
-  const saltHex = bytesToHex(salt);
-  const hash = await derivePasswordHash(password, hexToArrayBuffer(saltHex), PASSWORD_ITERATIONS);
-  return { salt: saltHex, hash, iterations: PASSWORD_ITERATIONS };
-}
-
-async function derivePasswordHash(
-  password: string,
-  salt: ArrayBuffer,
-  iterations: number
-): Promise<string> {
-  const key = await globalThis.crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits']
-  );
-  const bits = await globalThis.crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
-    key,
-    256
-  );
-  return bytesToHex(new Uint8Array(bits));
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function hexToArrayBuffer(hex: string): ArrayBuffer {
-  const buffer = new ArrayBuffer(hex.length / 2);
-  const bytes = new Uint8Array(buffer);
-  for (let index = 0; index < hex.length; index += 2) {
-    bytes[index / 2] = Number.parseInt(hex.slice(index, index + 2), 16);
-  }
-  return buffer;
 }
 
 export async function authenticate(email: string, password: string): Promise<User | null> {

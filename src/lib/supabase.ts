@@ -42,14 +42,30 @@ interface EmployeePayloadRow extends PayloadRow {
   employee_id: string;
 }
 
-interface ReceiptPayloadRow extends EmployeePayloadRow {
-  project_id: string | null;
-  attachment_path: string | null;
-}
-
 interface AccountRequestPayloadRow extends EmployeePayloadRow {
   change_type: 'email' | 'password';
   status: 'pending' | 'approved' | 'rejected';
+}
+
+interface LiveReceiptRow extends Record<string, unknown> {
+  id: string;
+  user_id: string;
+  user_name: string;
+  vendor: string;
+  amount: number;
+  vat_amount: number;
+  currency: string;
+  category: string;
+  project_name: string | null;
+  receipt_date: string;
+  image_url: string | null;
+  status: string;
+  notes: string | null;
+  created_at: string;
+}
+
+interface LivePettyCashRow extends LiveReceiptRow {
+  receipt_id: string | null;
 }
 
 export interface Database {
@@ -58,7 +74,8 @@ export interface Database {
       profiles: Table<ProfileRow>;
       projects: Table<PayloadRow>;
       petty_cash_allocations: Table<EmployeePayloadRow>;
-      receipts: Table<ReceiptPayloadRow>;
+      receipts: Table<LiveReceiptRow>;
+      petty_cash: Table<LivePettyCashRow>;
       account_change_requests: Table<AccountRequestPayloadRow>;
     };
     Views: Record<string, never>;
